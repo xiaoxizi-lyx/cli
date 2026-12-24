@@ -389,4 +389,5 @@ ipinfo completion fish
 
 ## 许可与致谢
 
-本项目基于 [ipinfo/cli](https://github.com/ipinfo/cli)（Apache-2.0 License）修改，保留原仓库许可协议与离线工具实现。
+- 本项目基于 [ipinfo/cli](https://github.com/ipinfo/cli)（Apache-2.0 License）修改，保留原仓库许可协议与离线工具实现。
+- 感谢 [iplark.com](https://iplark.com) 提供的 API。
