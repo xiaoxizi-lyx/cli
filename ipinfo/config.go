@@ -8,20 +8,37 @@ import (
 	"github.com/ipinfo/cli/lib/iputil"
 )
 
+const (
+	defaultIPLarkBaseURL = ""
+	defaultLiteBaseURL   = "https://api.ipinfo.io"
+	defaultConcurrency   = 5
+)
+
 // global config.
 var gConfig Config
 
 type Config struct {
 	CacheEnabled bool `json:"cache_enabled"`
 
-	// Token is the API token, when it's stored in plain text.
+	// Token is the IPinfo Lite API token, when it's stored in plain text.
 	Token string `json:"token"`
 
-	// TokenInKeyring is set when the API token is stored in the system
-	// keychain instead. See credentials.go.
+	// TokenInKeyring is set when the IPinfo Lite API token is stored in the
+	// system keychain instead. See credentials.go.
 	TokenInKeyring bool `json:"token_in_keyring,omitempty"`
 
-	OpenBrowser bool `json:"open_browser"`
+	// IPLarkToken is the iplark API token, when stored in plain text in config.
+	IPLarkToken string `json:"iplark_token,omitempty"`
+
+	// Optional API base URL overrides.
+	IPLarkBaseURL     string `json:"iplark_base_url,omitempty"`
+	IPInfoLiteBaseURL string `json:"ipinfo_lite_base_url,omitempty"`
+
+	// Display and query defaults.
+	DefaultMode string `json:"default_mode,omitempty"`
+	Lang        string `json:"lang,omitempty"`
+	Layout      string `json:"layout,omitempty"`
+	Concurrency int    `json:"concurrency,omitempty"`
 }
 
 // gets the global config directory, creating it if necessary.
@@ -110,7 +127,10 @@ func NewConfig() Config {
 		CacheEnabled:   true,
 		Token:          "",
 		TokenInKeyring: false,
-		OpenBrowser:    true,
+		DefaultMode:    modeCompare,
+		Lang:           langBoth,
+		Layout:         layoutAuto,
+		Concurrency:    defaultConcurrency,
 	}
 }
 
@@ -133,7 +153,7 @@ func ReadTokenFile() (string, error) {
 
 // save the config to file.
 //
-// The file can hold the API token, so it's readable only by the user. It's
+// The file can hold API tokens, so it's readable only by the user. It's
 // written to a temporary file first and then renamed over the old one, so a
 // failed write never leaves a truncated config behind.
 func SaveConfig(config Config) error {

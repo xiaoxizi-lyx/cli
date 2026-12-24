@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/ipinfo/cli/lib/complete"
 	"github.com/ipinfo/cli/lib/complete/predict"
@@ -26,6 +27,16 @@ Options:
 `, progBase)
 }
 
+func activeTokenEnvVars() []string {
+	vars := make([]string, 0, 3)
+	for _, k := range []string{iplarkKeyEnvVar, ipinfoKeyEnvVar, tokenEnvVar} {
+		if os.Getenv(k) != "" {
+			vars = append(vars, k)
+		}
+	}
+	return vars
+}
+
 func cmdLogout() error {
 	pflag.BoolVarP(&fHelp, "help", "h", false, "show help.")
 	pflag.Parse()
@@ -35,12 +46,12 @@ func cmdLogout() error {
 		return nil
 	}
 
-	envSet := os.Getenv(tokenEnvVar) != ""
+	envVars := activeTokenEnvVars()
+	hasStored := storedTokenSource() != tokenSourceNone || gConfig.IPLarkToken != ""
 
-	// checks if not logged in.
-	if storedTokenSource() == tokenSourceNone {
-		if envSet {
-			fmt.Printf("not logged in; the token in %s is used instead, unset it to stop using it\n", tokenEnvVar)
+	if !hasStored {
+		if len(envVars) > 0 {
+			fmt.Printf("not logged in; environment variables still active: %s\n", strings.Join(envVars, ", "))
 			return nil
 		}
 		fmt.Println("not logged in")
@@ -52,8 +63,8 @@ func cmdLogout() error {
 	}
 
 	fmt.Println("logged out")
-	if envSet {
-		fmt.Printf("the token in %s is still used, unset it to stop using it\n", tokenEnvVar)
+	if len(envVars) > 0 {
+		fmt.Printf("environment variables still active: %s\n", strings.Join(envVars, ", "))
 	}
 
 	return nil

@@ -12,9 +12,6 @@ var completions = &complete.Command{
 	Sub: map[string]*complete.Command{
 		"myip":       completionsMyIP,
 		"bulk":       completionsBulk,
-		"asn":        completionsASN,
-		"summarize":  completionsSummarize,
-		"map":        completionsMap,
 		"prips":      completionsPrips,
 		"grepip":     completionsGrepIP,
 		"matchip":    completionsMatchIP,
@@ -28,10 +25,7 @@ var completions = &complete.Command{
 		"mmdb":       completionsMmdb,
 		"calc":       completionsCalc,
 		"tool":       completionsTool,
-		"download":   completionsDownload,
 		"cache":      completionsCache,
-		"quota":      completionsQuota,
-		"init":       completionsInit,
 		"logout":     completionsLogout,
 		"config":     completionsConfig,
 		"completion": completionsCompletion,
@@ -52,8 +46,6 @@ func handleCompletions() {
 		cmdSecondArg := args[1].Text
 		if iputil.StrIsIPStr(cmdSecondArg) {
 			completions.Sub[cmdSecondArg] = completionsIP
-		} else if iputil.StrIsASNStr(cmdSecondArg) {
-			completions.Sub[cmdSecondArg] = completionsASNSingle
 		}
 	}
 

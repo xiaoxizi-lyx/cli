@@ -19,6 +19,8 @@ func setupCredentials(t *testing.T) string {
 
 	confDir := isolateConfigDir(t)
 	t.Setenv(tokenEnvVar, "")
+	t.Setenv(ipinfoKeyEnvVar, "")
+	t.Setenv(iplarkKeyEnvVar, "")
 	keyring.MockInit()
 
 	saved := gConfig

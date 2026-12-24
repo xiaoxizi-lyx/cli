@@ -74,7 +74,8 @@ func TestCacheWarningGoesToStderr(t *testing.T) {
 	defer func() { gConfig, fNoCache = prevConfig, prevNoCache }()
 
 	stdout, stderr := captureStd(t, func() {
-		prepareIpinfoClient("dummy-token")
+		client, _ := prepareDualClient(TokenFlags{Token: "dummy-token"})
+		client.Close()
 	})
 
 	if !strings.Contains(stderr, "warn: cache will not be used") {

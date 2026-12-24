@@ -1,117 +1,97 @@
 package main
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"net"
 
-	"github.com/fatih/color"
 	"github.com/ipinfo/cli/lib/complete"
-	"github.com/ipinfo/cli/lib/complete/predict"
 	"github.com/ipinfo/cli/lib/iputil"
-	"github.com/ipinfo/go/v2/ipinfo"
 	"github.com/spf13/pflag"
 )
 
 var completionsBulk = &complete.Command{
-	Flags: map[string]complete.Predictor{
-		"-t":        predict.Nothing,
-		"--token":   predict.Nothing,
-		"--nocache": predict.Nothing,
-		"-h":        predict.Nothing,
-		"--help":    predict.Nothing,
-		"-f":        predict.Set(coreFields),
-		"--field":   predict.Set(coreFields),
-		"--nocolor": predict.Nothing,
-		"-j":        predict.Nothing,
-		"--json":    predict.Nothing,
-		"-c":        predict.Nothing,
-		"--csv":     predict.Nothing,
-	},
+	Flags: commonLookupCompletions(false),
 }
 
 func printHelpBulk() {
 	fmt.Printf(
-		`Usage: %s bulk [<opts>] <ip | ip-range | cidr | filepath>
+		`Usage: %s bulk [<opts>] <ip | ip-range | cidr | filepath | ->
 
 Description:
-  Accepts IPs, IP ranges, CIDRs and file paths.
+  Accepts IPs, IP ranges, CIDRs, file paths, or stdin (when no args are given
+  or '-' is passed). Runs bounded concurrent dual-source lookups against iplark
+  and IPinfo Lite.
 
 Examples:
-  # Lookup all IPs from stdin ('-' can be implied).
-  $ %[1]s prips 8.8.8.0/24 | %[1]s bulk
-  $ %[1]s prips 8.8.8.0/24 | %[1]s bulk -
+  $ %[1]s bulk 8.8.8.8 1.1.1.1
+  $ %[1]s bulk -c 8.8.8.8 1.1.1.1
+  $ %[1]s prips 8.8.8.0/30 | %[1]s bulk --concurrency 4
 
-  # Lookup all IPs in 2 files.
-  $ %[1]s bulk /path/to/iplist1.txt /path/to/iplist2.txt
+Options (bulk):
+    --concurrency <n>
+      max concurrent IP lookups (default: %d).
 
-  # Lookup all IPs from CIDR.
-  $ %[1]s bulk 8.8.8.0/24
-
-  # Lookup all IPs from multiple CIDRs.
-  $ %[1]s bulk 8.8.8.0/24 8.8.2.0/24 8.8.1.0/24
-
-  # Lookup all IPs in an IP range.
-  $ %[1]s bulk 8.8.8.0-8.8.8.255
-
-  # Lookup all IPs from multiple sources simultaneously.
-  $ %[1]s bulk 8.8.8.0-8.8.8.255 1.1.1.0/30 123.123.123.123 ips.txt
-
-Options:
-  General:
-    --token <tok>, -t <tok>
-      use <tok> as API token.
-    --nocache
-      do not use the cache.
-    --help, -h
-      show help.
-
-  Outputs:
-    --field <field>, -f <field>
-      lookup only specific fields in the output.
-      field names correspond to JSON keys, e.g. 'hostname' or 'company.type'.
-      multiple field names must be separated by commas.
-    --nocolor
-      disable colored output.
-
-  Formats:
-    --json, -j
-      output JSON format. (default)
-    --csv, -c
-      output CSV format.
-    --yaml, -y
-      output YAML format.
-`, progBase)
+%s`, progBase, defaultConcurrency, lookupOptionsHelp())
 }
 
-func cmdBulk() (err error) {
-	var ips []net.IP
-	var fTok string
-	var fField []string
-	var fJSON bool
-	var fCSV bool
-	var fYAML bool
-
-	pflag.StringVarP(&fTok, "token", "t", "", "the token to use.")
-	pflag.BoolVar(&fNoCache, "nocache", false, "disable the cache.")
-	pflag.BoolVarP(&fHelp, "help", "h", false, "show help.")
-	pflag.StringSliceVarP(&fField, "field", "f", nil, "specific field to lookup.")
-	pflag.BoolVarP(&fJSON, "json", "j", true, "output JSON format. (default)")
-	pflag.BoolVarP(&fCSV, "csv", "c", false, "output CSV format.")
-	pflag.BoolVarP(&fYAML, "yaml", "y", false, "output YAML format.")
-	pflag.BoolVar(&fNoColor, "nocolor", false, "disable color output.")
-	pflag.Parse()
-
-	if fNoColor {
-		color.NoColor = true
+// ipListFromBulkArgs avoids blocking on an open non-TTY stdin pipe when
+// explicit IP/CIDR/file arguments are passed without '-'.
+func ipListFromBulkArgs(inputs []string) ([]net.IP, error) {
+	readStdin := len(inputs) == 0
+	filtered := make([]string, 0, len(inputs))
+	for _, arg := range inputs {
+		if arg == "-" {
+			readStdin = true
+			continue
+		}
+		filtered = append(filtered, arg)
 	}
+
+	var ips []net.IP
+	op := func(input string, inputType iputil.INPUT_TYPE) error {
+		switch inputType {
+		case iputil.INPUT_TYPE_IP:
+			if ip := net.ParseIP(input); ip != nil {
+				ips = append(ips, ip)
+			}
+		case iputil.INPUT_TYPE_IP_RANGE:
+			r, err := iputil.IPListFromRangeStr(input)
+			if err != nil {
+				return err
+			}
+			ips = append(ips, r...)
+		case iputil.INPUT_TYPE_CIDR:
+			r, err := iputil.IPListFromCIDR(input)
+			if err != nil {
+				return err
+			}
+			ips = append(ips, r...)
+		}
+		return nil
+	}
+
+	if err := iputil.GetInputFrom(filtered, readStdin, true, op); err != nil {
+		return nil, err
+	}
+	return ips, nil
+}
+
+func cmdBulk() error {
+	var f lookupFlags
+	registerLookupFlags(&f, false, false, true, true)
+	pflag.BoolVarP(&fHelp, "help", "h", false, "show help.")
+	pflag.Parse()
 
 	if fHelp {
 		printHelpBulk()
 		return nil
 	}
+	if err := f.normalizeAndValidate(); err != nil {
+		return err
+	}
 
-	ips, err = iputil.IPListFromAllSrcs(pflag.Args()[1:])
+	ips, err := ipListFromBulkArgs(pflag.Args()[1:])
 	if err != nil {
 		return err
 	}
@@ -120,34 +100,12 @@ func cmdBulk() (err error) {
 		return nil
 	}
 
-	ii, err = prepareIpinfoClient(fTok)
+	client, err := prepareDualClient(f.tokenFlags())
 	if err != nil {
 		return err
 	}
+	defer client.Close()
 
-	// require token for bulk.
-	if ii.Token == "" {
-		return errors.New("bulk lookups require a token; login via `ipinfo init`.")
-	}
-
-	data, err := ii.GetIPInfoBatch(ips, ipinfo.BatchReqOpts{
-		TimeoutPerBatch:              60 * 30, // 30min
-		ConcurrentBatchRequestsLimit: 20,
-	})
-	if err != nil {
-		return err
-	}
-
-	if len(fField) > 0 {
-		return outputFieldBatchCore(data, fField, true, true)
-	}
-
-	if fCSV {
-		return outputCSVBatchCore(data)
-	}
-	if fYAML {
-		return outputYAML(data)
-	}
-
-	return outputJSON(data)
+	cmpMap, rawMap, order := client.LookupBulk(context.Background(), ips, f.Only, f.Concurrency)
+	return outputBulkResult(cmpMap, rawMap, order, &f)
 }

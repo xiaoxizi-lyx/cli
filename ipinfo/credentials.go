@@ -10,15 +10,20 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// Where the CLI keeps the API token.
+// Where the CLI keeps the API tokens.
 //
-// A stored token goes to the system keychain when one is available, and to
-// the config file in plain text otherwise. The config file
-// records when the keychain holds the token, so users who never stored a token
-// there never have the keychain touched.
+// A stored IPinfo token goes to the system keychain when one is available, and
+// to the config file in plain text otherwise. The config file records when the
+// keychain holds the token, so users who never stored a token there never have
+// the keychain touched.
 
 const (
-	tokenEnvVar = "IPINFO_TOKEN"
+	tokenEnvVar     = "IPINFO_TOKEN"
+	ipinfoKeyEnvVar = "IPINFO_KEY"
+	iplarkKeyEnvVar = "IPLARK_KEY"
+
+	iplarkBaseURLEnvVar = "IPLARK_API_URL"
+	liteBaseURLEnvVar   = "IPINFO_LITE_URL"
 
 	keyringService = "ipinfo-cli"
 	keyringUser    = "api_token"
@@ -32,23 +37,29 @@ const (
 type tokenSource string
 
 const (
-	tokenSourceNone    tokenSource = ""
-	tokenSourceFlag    tokenSource = "--token flag"
-	tokenSourceEnv     tokenSource = tokenEnvVar
-	tokenSourceConfig  tokenSource = "config file"
-	tokenSourceKeyring tokenSource = "system keychain"
+	tokenSourceNone      tokenSource = ""
+	tokenSourceFlag      tokenSource = "--token flag"
+	tokenSourceEnv       tokenSource = tokenEnvVar
+	tokenSourceIPInfoKey tokenSource = ipinfoKeyEnvVar
+	tokenSourceIPLarkKey tokenSource = iplarkKeyEnvVar
+	tokenSourceConfig    tokenSource = "config file"
+	tokenSourceKeyring   tokenSource = "system keychain"
 )
 
 var errKeyringTimeout = errors.New("timed out waiting for the system keychain")
 
-// resolveToken returns the API token to use and where it came from.
+// resolveToken returns the IPinfo Lite API token to use and where it came from.
 //
-// The order is: the --token flag, the IPINFO_TOKEN environment variable, a
-// token stored in plain text in the config file, then the system keychain.
-// An empty token with no error means there is no token anywhere.
+// The order is: the flag token, IPINFO_KEY, IPINFO_TOKEN, a token stored in
+// plain text in the config file, then the system keychain. An empty token with
+// no error means there is no token anywhere.
 func resolveToken(flagToken string) (string, tokenSource, error) {
 	if flagToken != "" {
 		return flagToken, tokenSourceFlag, nil
+	}
+
+	if tok := strings.TrimSpace(os.Getenv(ipinfoKeyEnvVar)); tok != "" {
+		return tok, tokenSourceIPInfoKey, nil
 	}
 
 	if tok := strings.TrimSpace(os.Getenv(tokenEnvVar)); tok != "" {
@@ -70,15 +81,51 @@ func resolveToken(flagToken string) (string, tokenSource, error) {
 	if err != nil {
 		return "", tokenSourceNone, fmt.Errorf(
 			"could not read the API token from the system keychain: %w; "+
-				"set %s or log in again with `%s init --insecure-storage`",
-			err, tokenEnvVar, progBase,
+				"set %s or %s",
+			err, ipinfoKeyEnvVar, tokenEnvVar,
 		)
 	}
 
 	return tok, tokenSourceKeyring, nil
 }
 
-// storeToken saves tok as the logged in API token.
+// resolveIPLarkToken returns the iplark API token and its source.
+//
+// The order is: the flag token, IPLARK_KEY, then iplark_token in config.json.
+func resolveIPLarkToken(flagToken string) (string, tokenSource) {
+	if flagToken != "" {
+		return flagToken, tokenSourceFlag
+	}
+	if tok := strings.TrimSpace(os.Getenv(iplarkKeyEnvVar)); tok != "" {
+		return tok, tokenSourceIPLarkKey
+	}
+	if gConfig.IPLarkToken != "" {
+		return gConfig.IPLarkToken, tokenSourceConfig
+	}
+	return "", tokenSourceNone
+}
+
+func resolveIPLarkBaseURL() string {
+	if u := strings.TrimSpace(os.Getenv(iplarkBaseURLEnvVar)); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	if u := strings.TrimSpace(gConfig.IPLarkBaseURL); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return defaultIPLarkBaseURL
+}
+
+func resolveLiteBaseURL() string {
+	if u := strings.TrimSpace(os.Getenv(liteBaseURLEnvVar)); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	if u := strings.TrimSpace(gConfig.IPInfoLiteBaseURL); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	return defaultLiteBaseURL
+}
+
+// storeToken saves tok as the logged in IPinfo API token.
 //
 // It goes to the system keychain unless insecure is set. When the keychain
 // can't be used, the token is stored in plain text in the config file
@@ -110,8 +157,8 @@ func storeToken(tok string, insecure bool) (stored tokenSource, keyringErr error
 	return tokenSourceConfig, keyringErr, nil
 }
 
-// storedTokenSource tells where the logged in token is stored, without reading
-// it, or tokenSourceNone when there is no stored token.
+// storedTokenSource tells where the logged in IPinfo token is stored, without
+// reading it, or tokenSourceNone when there is no stored token.
 func storedTokenSource() tokenSource {
 	switch {
 	case gConfig.Token != "":
@@ -123,7 +170,7 @@ func storedTokenSource() tokenSource {
 	}
 }
 
-// deleteToken removes the stored API token from the config file and the
+// deleteToken removes the stored API tokens from the config file and the
 // system keychain.
 func deleteToken() error {
 	if gConfig.TokenInKeyring {
@@ -134,6 +181,7 @@ func deleteToken() error {
 
 	gConfig.Token = ""
 	gConfig.TokenInKeyring = false
+	gConfig.IPLarkToken = ""
 
 	return SaveConfig(gConfig)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/ipinfo/cli/lib/complete"
@@ -25,7 +26,8 @@ Description:
 
 Examples:
   $ %[1]s config cache=disable
-  $ %[1]s config token=testtoken cache=enable
+  $ %[1]s config lang=zh layout=side concurrency=8
+  $ %[1]s config iplark_token=<tok> token=<ipinfo_tok>
 
 Options:
   --help, -h
@@ -34,13 +36,23 @@ Options:
 Configurations:
   cache=<enable | disable>
     Control whether the cache is enabled or disabled.
-  open_browser=<enable | disable>
-    Control whether the links should open the browser or not.
+  default_mode=<compare | iplark | lite>
+    Default lookup mode.
+  lang=<both | zh | en>
+    Default location language for the iplark-only block.
+  layout=<auto | side | stack>
+    Default pretty layout.
+  concurrency=<n>
+    Default max concurrent lookups in bulk mode.
+  iplark_base_url=<url>
+    iplark Worker base URL (required unless env IPLARK_API_URL is set).
+  ipinfo_lite_base_url=<url>
+    Override IPinfo Lite base URL (env: IPINFO_LITE_URL).
+  iplark_token=<tok>
+    Save an iplark API token in config.json (env: IPLARK_KEY).
   token=<tok>
-    Save a token for use when querying the API.
-    (Token will not be validated).
-    Stored in the system keychain when one is available, and in plain
-    text in the config file otherwise.
+    Save an IPinfo Lite API token (env: IPINFO_KEY or IPINFO_TOKEN).
+    Stored in the system keychain when available, otherwise config.json.
 `, progBase)
 }
 
@@ -50,44 +62,66 @@ func cmdConfig() error {
 	pflag.BoolVarP(&fHelp, "help", "h", false, "show help.")
 	pflag.Parse()
 
-	// get args for config and parsing it.
 	args := pflag.Args()[1:]
 	if fHelp || len(args) < 1 {
 		printHelpConfig()
 		return nil
 	}
+
 	for _, arg := range args {
-		configStr := strings.Split(arg, "=")
+		configStr := strings.SplitN(arg, "=", 2)
 		key := strings.ToLower(configStr[0])
 		if len(configStr) != 2 {
-			if key == "cache" || key == "token" || key == "open_browser" {
-				return fmt.Errorf("err: no value provided for key %s", key)
-			}
-			return fmt.Errorf("err: invalid key argument %s", key)
+			return fmt.Errorf("err: no value provided for key %s", key)
 		}
+		rawVal := configStr[1]
+		val := strings.ToLower(strings.TrimSpace(rawVal))
+
 		switch key {
 		case "cache":
-			val := strings.ToLower(configStr[1])
 			switch val {
 			case "enable":
 				gConfig.CacheEnabled = true
 			case "disable":
 				gConfig.CacheEnabled = false
 			default:
-				return fmt.Errorf("err: invalid value %s; cache must be 'enabled' or disabled", val)
+				return fmt.Errorf("err: invalid value %s; cache must be 'enable' or 'disable'", val)
 			}
-		case "open_browser":
-			val := strings.ToLower(configStr[1])
+		case "default_mode":
 			switch val {
-			case "enable":
-				gConfig.OpenBrowser = true
-			case "disable":
-				gConfig.OpenBrowser = false
+			case modeCompare, modeIPLark, modeLite:
+				gConfig.DefaultMode = val
 			default:
-				return fmt.Errorf("err: invalid value %s; open_browser must be 'enable' or disable", val)
+				return fmt.Errorf("err: invalid value %s; default_mode must be compare, iplark, or lite", val)
 			}
+		case "lang":
+			switch val {
+			case langBoth, langZH, langEN:
+				gConfig.Lang = val
+			default:
+				return fmt.Errorf("err: invalid value %s; lang must be both, zh, or en", val)
+			}
+		case "layout":
+			switch val {
+			case layoutAuto, layoutSide, layoutStack:
+				gConfig.Layout = val
+			default:
+				return fmt.Errorf("err: invalid value %s; layout must be auto, side, or stack", val)
+			}
+		case "concurrency":
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 1 {
+				return fmt.Errorf("err: invalid value %s; concurrency must be a positive integer", val)
+			}
+			gConfig.Concurrency = n
+		case "iplark_base_url":
+			gConfig.IPLarkBaseURL = strings.TrimRight(strings.TrimSpace(rawVal), "/")
+		case "ipinfo_lite_base_url":
+			gConfig.IPInfoLiteBaseURL = strings.TrimRight(strings.TrimSpace(rawVal), "/")
+		case "iplark_token":
+			gConfig.IPLarkToken = strings.TrimSpace(rawVal)
 		case "token":
-			if err := saveToken(configStr[1], false); err != nil {
+			if err := saveToken(strings.TrimSpace(rawVal), false); err != nil {
 				return err
 			}
 		default:
@@ -95,10 +129,14 @@ func cmdConfig() error {
 		}
 	}
 
-	// save config in bulk.
 	if err := SaveConfig(gConfig); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+func saveToken(tok string, insecure bool) error {
+	_, _, err := storeToken(tok, insecure)
+	return err
 }

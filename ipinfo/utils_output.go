@@ -9,103 +9,198 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fatih/color"
-	"github.com/ipinfo/go/v2/ipinfo"
 	"github.com/jszwec/csvutil"
 	"gopkg.in/yaml.v3"
 )
 
-var coreFields = []string{
+var compareFields = []string{
 	"ip",
-	"hostname",
-	"anycast",
-	"city",
-	"region",
-	"country",
-	"country_name",
-	"loc",
-	"org",
-	"postal",
-	"timezone",
-	"asn",
-	"asn.id",
-	"asn.name",
-	"asn.asn",
-	"asn.domain",
-	"asn.route",
-	"asn.type",
-	"company",
-	"company.name",
-	"company.domain",
-	"company.type",
-	"carrier",
-	"carrier.name",
-	"carrier.mcc",
-	"carrier.mnc",
-	"privacy",
-	"privacy.vpn",
-	"privacy.proxy",
-	"privacy.tor",
-	"privacy.relay",
-	"privacy.hosting",
-	"privacy.service",
-	"abuse",
-	"abuse.address",
-	"abuse.country",
-	"abuse.country_name",
-	"abuse.email",
-	"abuse.name",
-	"abuse.network",
-	"abuse.phone",
-	"domains",
-	"domains.total",
+	"bogon",
+	"summary.mode",
+	"summary.matched",
+	"summary.compared",
+	"summary.match",
+	"summary.all_match",
+	"summary.diff_fields",
+	"summary.latency_ms.iplark",
+	"summary.latency_ms.lite",
+	"summary.errors.iplark",
+	"summary.errors.lite",
+	"shared.ip",
+	"shared.ip.iplark",
+	"shared.ip.lite",
+	"shared.ip.match",
+	"shared.country_code",
+	"shared.country_code.iplark",
+	"shared.country_code.lite",
+	"shared.country_code.match",
+	"shared.country",
+	"shared.country.iplark",
+	"shared.country.lite",
+	"shared.country.match",
+	"shared.continent_code",
+	"shared.continent_code.iplark",
+	"shared.continent_code.lite",
+	"shared.continent_code.match",
+	"shared.continent",
+	"shared.continent.iplark",
+	"shared.continent.lite",
+	"shared.continent.match",
+	"shared.asn",
+	"shared.asn.iplark",
+	"shared.asn.lite",
+	"shared.asn.match",
+	"shared.as_name",
+	"shared.as_name.iplark",
+	"shared.as_name.lite",
+	"shared.as_name.match",
+	"shared.as_domain",
+	"shared.as_domain.iplark",
+	"shared.as_domain.lite",
+	"shared.as_domain.match",
+	"iplark_only.geo.rir",
+	"iplark_only.geo.continent",
+	"iplark_only.geo.country",
+	"iplark_only.geo.region",
+	"iplark_only.geo.region_en",
+	"iplark_only.geo.city",
+	"iplark_only.geo.city_en",
+	"iplark_only.geo.district",
+	"iplark_only.geo.district_en",
+	"iplark_only.geo.latitude",
+	"iplark_only.geo.longitude",
+	"iplark_only.geo.timezone",
+	"iplark_only.geo.is_anycast",
+	"iplark_only.network.isp",
+	"iplark_only.network.org",
+	"iplark_only.network.carrier",
+	"iplark_only.privacy.type",
+	"iplark_only.privacy.is_datacenter",
+	"iplark_only.privacy.is_anonymous",
+	"iplark_only.privacy.is_relay",
+	"iplark_only.privacy.is_tor",
+	"iplark_only.privacy.is_known_bot",
+	"iplark_only.threat_intelligence.is_threat",
+	"iplark_only.proxy_intelligence.is_proxy",
 }
 
-var asnFields = []string{
-	"id",
-	"asn",
-	"name",
-	"country",
-	"country_name",
-	"allocated",
-	"registry",
-	"domain",
-	"num_ips",
-	"prefixes",
-	"prefixes6",
-	"peers",
-	"upstreams",
-	"downstreams",
-}
-
-// Converts `i` to a single CSV encoded line, where `i` may be a `string`,
-// `[]string`, `bool` or any value that can be converted to a string.
-func encodeToCsvLine(i interface{}) string {
-	var arr []string
-	switch v := i.(type) {
-	case []string:
-		arr = v
-	case string:
-		arr = []string{v}
-	case bool:
-		arr = []string{strconv.FormatBool(v)}
-	default:
-		arr = []string{fmt.Sprintf("%v", v)}
+var validCompareFieldSet = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(compareFields))
+	for _, f := range compareFields {
+		m[f] = struct{}{}
 	}
+	return m
+}()
 
-	// writing to string buffer.
+type compareCSVRow struct {
+	IP                  string `csv:"ip"`
+	Bogon               bool   `csv:"bogon"`
+	Mode                string `csv:"mode"`
+	Match               string `csv:"match"`
+	DiffFields          string `csv:"diff_fields"`
+	IPLarkCountryCode   string `csv:"iplark_country_code"`
+	LiteCountryCode     string `csv:"lite_country_code"`
+	IPLarkCountry       string `csv:"iplark_country"`
+	LiteCountry         string `csv:"lite_country"`
+	IPLarkContinentCode string `csv:"iplark_continent_code"`
+	LiteContinentCode   string `csv:"lite_continent_code"`
+	IPLarkContinent     string `csv:"iplark_continent"`
+	LiteContinent       string `csv:"lite_continent"`
+	IPLarkASN           string `csv:"iplark_asn"`
+	LiteASN             string `csv:"lite_asn"`
+	IPLarkASName        string `csv:"iplark_as_name"`
+	LiteASName          string `csv:"lite_as_name"`
+	IPLarkASDomain      string `csv:"iplark_as_domain"`
+	LiteASDomain        string `csv:"lite_as_domain"`
+	RIR                 string `csv:"rir"`
+	ContinentZH         string `csv:"continent_zh"`
+	CountryZH           string `csv:"country_zh"`
+	Region              string `csv:"region"`
+	RegionEn            string `csv:"region_en"`
+	City                string `csv:"city"`
+	CityEn              string `csv:"city_en"`
+	District            string `csv:"district"`
+	DistrictEn          string `csv:"district_en"`
+	Latitude            string `csv:"latitude"`
+	Longitude           string `csv:"longitude"`
+	Timezone            string `csv:"timezone"`
+	IsAnycast           bool   `csv:"is_anycast"`
+	ISP                 string `csv:"isp"`
+	Org                 string `csv:"org"`
+	Carrier             string `csv:"carrier"`
+	PrivacyType         string `csv:"privacy_type"`
+	IsDatacenter        bool   `csv:"is_datacenter"`
+	IsAnonymous         bool   `csv:"is_anonymous"`
+	IsRelay             bool   `csv:"is_relay"`
+	IsTor               bool   `csv:"is_tor"`
+	IsKnownBot          bool   `csv:"is_known_bot"`
+	IsThreat            bool   `csv:"is_threat"`
+	IsProxy             bool   `csv:"is_proxy"`
+	ErrorIPLark         string `csv:"error_iplark"`
+	ErrorLite           string `csv:"error_lite"`
+}
+
+func toCSVRow(res *CompareResult) compareCSVRow {
+	row := compareCSVRow{
+		IP:                  res.Summary.IP,
+		Bogon:               res.Summary.Bogon,
+		Mode:                res.Summary.Mode,
+		Match:               res.Summary.MatchRatio(),
+		DiffFields:          strings.Join(res.Summary.DiffFields, ","),
+		IPLarkCountryCode:   res.Shared.CountryCode.IPLark,
+		LiteCountryCode:     res.Shared.CountryCode.Lite,
+		IPLarkCountry:       res.Shared.Country.IPLark,
+		LiteCountry:         res.Shared.Country.Lite,
+		IPLarkContinentCode: res.Shared.ContinentCode.IPLark,
+		LiteContinentCode:   res.Shared.ContinentCode.Lite,
+		IPLarkContinent:     res.Shared.Continent.IPLark,
+		LiteContinent:       res.Shared.Continent.Lite,
+		IPLarkASN:           res.Shared.ASN.IPLark,
+		LiteASN:             res.Shared.ASN.Lite,
+		IPLarkASName:        res.Shared.ASName.IPLark,
+		LiteASName:          res.Shared.ASName.Lite,
+		IPLarkASDomain:      res.Shared.ASDomain.IPLark,
+		LiteASDomain:        res.Shared.ASDomain.Lite,
+		ErrorIPLark:         res.Summary.Errors[modeIPLark],
+		ErrorLite:           res.Summary.Errors[modeLite],
+	}
+	if res.IPLarkOnly != nil {
+		o := res.IPLarkOnly
+		row.RIR = o.Geo.RIR
+		row.ContinentZH = o.Geo.Continent
+		row.CountryZH = o.Geo.Country
+		row.Region = o.Geo.Region
+		row.RegionEn = o.Geo.RegionEn
+		row.City = o.Geo.City
+		row.CityEn = o.Geo.CityEn
+		row.District = o.Geo.District
+		row.DistrictEn = o.Geo.DistrictEn
+		row.Latitude = o.Geo.Latitude
+		row.Longitude = o.Geo.Longitude
+		row.Timezone = o.Geo.Timezone
+		row.IsAnycast = o.Geo.IsAnycast
+		row.ISP = o.Network.ISP
+		row.Org = o.Network.Org
+		row.Carrier = o.Network.Carrier
+		row.PrivacyType = o.Privacy.Type
+		row.IsDatacenter = o.Privacy.IsDatacenter
+		row.IsAnonymous = o.Privacy.IsAnonymous
+		row.IsRelay = o.Privacy.IsRelay
+		row.IsTor = o.Privacy.IsTor
+		row.IsKnownBot = o.Privacy.IsKnownBot
+		row.IsThreat = o.ThreatIntelligence.IsThreat
+		row.IsProxy = o.ProxyIntelligence.IsProxy
+	}
+	return row
+}
+
+func encodeToCsvLine(arr []string) string {
 	buf := new(bytes.Buffer)
-	csvWriter := csv.NewWriter(buf)
-	if err := csvWriter.Write(arr); err != nil {
-		panic(err)
-	}
-	csvWriter.Flush()
-	encodedStr := buf.String()
-	end := len(encodedStr) - 1
-	if end < 0 {
-		end = 0
-	}
-	return encodedStr[:end]
+	w := csv.NewWriter(buf)
+	_ = w.Write(arr)
+	w.Flush()
+	s := buf.String()
+	return strings.TrimSuffix(s, "\n")
 }
 
 func outputYAML(d interface{}) error {
@@ -119,754 +214,222 @@ func outputJSON(d interface{}) error {
 	return jsonEnc.Encode(d)
 }
 
-func outputCSV(v interface{}) error {
+func outputCSVCompare(res *CompareResult) error {
+	return outputCSVBatchCompare(map[string]*CompareResult{res.Summary.IP: res}, []string{res.Summary.IP})
+}
+
+func outputCSVBatchCompare(data map[string]*CompareResult, order []string) error {
+	rows := make([]compareCSVRow, 0, len(order))
+	for _, ip := range order {
+		if res, ok := data[ip]; ok && res != nil {
+			rows = append(rows, toCSVRow(res))
+		}
+	}
 	csvWriter := csv.NewWriter(os.Stdout)
 	csvEnc := csvutil.NewEncoder(csvWriter)
-
-	if err := csvEnc.Encode(v); err != nil {
+	if err := csvEnc.Encode(rows); err != nil {
 		return err
 	}
 	csvWriter.Flush()
-
-	return nil
+	return csvWriter.Error()
 }
 
-func outputCSVBatchCore(core ipinfo.BatchCore) error {
-	csvWriter := csv.NewWriter(os.Stdout)
-	csvEnc := csvutil.NewEncoder(csvWriter)
-
-	// print entries.
-	for _, v := range core {
-		if err := csvEnc.Encode(v); err != nil {
-			return err
-		}
-		csvWriter.Flush()
+func fmtBoolPtr(p *bool) string {
+	if p == nil {
+		return ""
 	}
-
-	return nil
+	return strconv.FormatBool(*p)
 }
 
-func outputFriendlyCore(d *ipinfo.Core) {
-	var printline func(name string, val string)
-
-	fmtHdr := color.New(color.Bold, color.FgWhite)
-	fmtEntry := color.New(color.FgCyan)
-	fmtVal := color.New(color.FgGreen)
-
-	printlineGen := func(entryLen string) func(string, string) {
-		return func(name string, val string) {
-			fmt.Printf(
-				"- %s %s\n",
-				fmtEntry.Sprintf("%-"+entryLen+"s", name),
-				fmtVal.Sprintf("%v", val),
-			)
+func formatSharedDefault(sf SharedField) string {
+	if sf.IPLark != "" && sf.Lite != "" {
+		if sf.Match != nil && *sf.Match {
+			return sf.IPLark
 		}
+		return sf.IPLark + " | " + sf.Lite
+	}
+	if sf.IPLark != "" {
+		return sf.IPLark
+	}
+	return sf.Lite
+}
+
+func getCompareFieldValue(res *CompareResult, field string) string {
+	if res == nil {
+		return ""
+	}
+	switch field {
+	case "ip":
+		return res.Summary.IP
+	case "bogon":
+		return strconv.FormatBool(res.Summary.Bogon)
+	case "summary.mode":
+		return res.Summary.Mode
+	case "summary.matched":
+		return strconv.Itoa(res.Summary.Matched)
+	case "summary.compared":
+		return strconv.Itoa(res.Summary.Compared)
+	case "summary.match":
+		return res.Summary.MatchRatio()
+	case "summary.all_match":
+		return fmtBoolPtr(res.Summary.AllMatch)
+	case "summary.diff_fields":
+		return strings.Join(res.Summary.DiffFields, ",")
+	case "summary.latency_ms.iplark":
+		if v, ok := res.Summary.LatencyMs[modeIPLark]; ok {
+			return strconv.FormatInt(v, 10)
+		}
+		return ""
+	case "summary.latency_ms.lite":
+		if v, ok := res.Summary.LatencyMs[modeLite]; ok {
+			return strconv.FormatInt(v, 10)
+		}
+		return ""
+	case "summary.errors.iplark":
+		return res.Summary.Errors[modeIPLark]
+	case "summary.errors.lite":
+		return res.Summary.Errors[modeLite]
 	}
 
-	fmtHdr.Println("Core")
-	if d.Bogon {
-		printline = printlineGen("5")
-	} else {
-		printline = printlineGen("12")
-	}
-	printline("IP", d.IP.String())
-	if d.Bogon {
-		// exit early after printing bogon status.
-		printline("Bogon", fmt.Sprintf("%v", d.Bogon))
-		return
-	}
-	printline("Anycast", fmt.Sprintf("%v", d.Anycast))
-	printline("Hostname", d.Hostname)
-	printline("City", d.City)
-	printline("Region", d.Region)
-	if d.Country == "" {
-		printline("Country", "")
-	} else {
-		printline("Country", fmt.Sprintf("%v (%v)", d.CountryName, d.Country))
-		printline("Currency", fmt.Sprintf("%v (%v)", d.CountryCurrency.Code, d.CountryCurrency.Symbol))
-	}
-	printline("Location", d.Location)
-	printline("Organization", d.Org)
-	printline("Postal", d.Postal)
-	printline("Timezone", d.Timezone)
-	if d.ASN != nil {
-		fmt.Println()
-		fmtHdr.Println("ASN")
-		printline = printlineGen("6")
-		printline("ID", d.ASN.ASN)
-		printline("Name", d.ASN.Name)
-		printline("Domain", d.ASN.Domain)
-		printline("Route", d.ASN.Route)
-		printline("Type", d.ASN.Type)
-	}
-	if d.Company != nil {
-		fmt.Println()
-		fmtHdr.Println("Company")
-		printline = printlineGen("6")
-		printline("Name", d.Company.Name)
-		printline("Domain", d.Company.Domain)
-		printline("Type", d.Company.Type)
-	}
-	if d.Carrier != nil {
-		fmt.Println()
-		fmtHdr.Println("Carrier")
-		printline = printlineGen("4")
-		printline("Name", d.Carrier.Name)
-		printline("MCC", d.Carrier.MCC)
-		printline("MNC", d.Carrier.MNC)
-	}
-	if d.Privacy != nil {
-		fmt.Println()
-		fmtHdr.Println("Privacy")
-		printline = printlineGen("7")
-		printline("VPN", fmt.Sprintf("%v", d.Privacy.VPN))
-		printline("Proxy", fmt.Sprintf("%v", d.Privacy.Proxy))
-		printline("Tor", fmt.Sprintf("%v", d.Privacy.Tor))
-		printline("Relay", fmt.Sprintf("%v", d.Privacy.Relay))
-		printline("Hosting", fmt.Sprintf("%v", d.Privacy.Hosting))
-		printline("Service", fmt.Sprintf("%v", d.Privacy.Service))
-	}
-	if d.Abuse != nil {
-		fmt.Println()
-		fmtHdr.Println("Abuse")
-		printline = printlineGen("7")
-		printline("Address", d.Abuse.Address)
-		printline("Country", fmt.Sprintf("%v (%v)", d.Abuse.CountryName, d.Abuse.Country))
-		printline("Email", d.Abuse.Email)
-		printline("Name", d.Abuse.Name)
-		printline("Network", d.Abuse.Network)
-		printline("Phone", d.Abuse.Phone)
-	}
-	if d.Domains != nil && d.Domains.Total > 0 {
-		fmt.Println()
-		fmtHdr.Println("Domains")
-		printline = printlineGen("8")
-		printline("Total", fmt.Sprintf("%v", d.Domains.Total))
-		if len(d.Domains.Domains) > 0 {
-			printline("Examples", d.Domains.Domains[0])
-			if len(d.Domains.Domains) > 1 {
-				for _, d := range d.Domains.Domains[1:] {
-					fmt.Printf(
-						"           %v\n", fmtVal.Sprintf("%v", d),
-					)
-				}
-			}
+	// shared.* fields.
+	if strings.HasPrefix(field, "shared.") {
+		rest := strings.TrimPrefix(field, "shared.")
+		parts := strings.SplitN(rest, ".", 2)
+		var sf SharedField
+		switch parts[0] {
+		case "ip":
+			sf = res.Shared.IP
+		case "country_code":
+			sf = res.Shared.CountryCode
+		case "country":
+			sf = res.Shared.Country
+		case "continent_code":
+			sf = res.Shared.ContinentCode
+		case "continent":
+			sf = res.Shared.Continent
+		case "asn":
+			sf = res.Shared.ASN
+		case "as_name":
+			sf = res.Shared.ASName
+		case "as_domain":
+			sf = res.Shared.ASDomain
 		}
+		if len(parts) == 1 {
+			return formatSharedDefault(sf)
+		}
+		switch parts[1] {
+		case "iplark":
+			return sf.IPLark
+		case "lite":
+			return sf.Lite
+		case "match":
+			return fmtBoolPtr(sf.Match)
+		}
+		return ""
+	}
+
+	// iplark_only.* fields.
+	if res.IPLarkOnly == nil {
+		return ""
+	}
+	o := res.IPLarkOnly
+	switch field {
+	case "iplark_only.geo.rir":
+		return o.Geo.RIR
+	case "iplark_only.geo.continent":
+		return o.Geo.Continent
+	case "iplark_only.geo.country":
+		return o.Geo.Country
+	case "iplark_only.geo.region":
+		return o.Geo.Region
+	case "iplark_only.geo.region_en":
+		return o.Geo.RegionEn
+	case "iplark_only.geo.city":
+		return o.Geo.City
+	case "iplark_only.geo.city_en":
+		return o.Geo.CityEn
+	case "iplark_only.geo.district":
+		return o.Geo.District
+	case "iplark_only.geo.district_en":
+		return o.Geo.DistrictEn
+	case "iplark_only.geo.latitude":
+		return o.Geo.Latitude
+	case "iplark_only.geo.longitude":
+		return o.Geo.Longitude
+	case "iplark_only.geo.timezone":
+		return o.Geo.Timezone
+	case "iplark_only.geo.is_anycast":
+		return strconv.FormatBool(o.Geo.IsAnycast)
+	case "iplark_only.network.isp":
+		return o.Network.ISP
+	case "iplark_only.network.org":
+		return o.Network.Org
+	case "iplark_only.network.carrier":
+		return o.Network.Carrier
+	case "iplark_only.privacy.type":
+		return o.Privacy.Type
+	case "iplark_only.privacy.is_datacenter":
+		return strconv.FormatBool(o.Privacy.IsDatacenter)
+	case "iplark_only.privacy.is_anonymous":
+		return strconv.FormatBool(o.Privacy.IsAnonymous)
+	case "iplark_only.privacy.is_relay":
+		return strconv.FormatBool(o.Privacy.IsRelay)
+	case "iplark_only.privacy.is_tor":
+		return strconv.FormatBool(o.Privacy.IsTor)
+	case "iplark_only.privacy.is_known_bot":
+		return strconv.FormatBool(o.Privacy.IsKnownBot)
+	case "iplark_only.threat_intelligence.is_threat":
+		return strconv.FormatBool(o.ThreatIntelligence.IsThreat)
+	case "iplark_only.proxy_intelligence.is_proxy":
+		return strconv.FormatBool(o.ProxyIntelligence.IsProxy)
+	default:
+		return ""
 	}
 }
 
-func outputFieldBatchCore(
-	core ipinfo.BatchCore,
+func outputFieldBatchCompare(
+	data map[string]*CompareResult,
+	order []string,
 	fields []string,
 	header bool,
 	inclIP bool,
 ) error {
-	// error on bad field.
 	for _, f := range fields {
-		hasField := false
-		for _, coreF := range coreFields {
-			if coreF == f {
-				hasField = true
-				break
-			}
-		}
-		if !hasField {
-			errStr := "field '%v' is invalid; the following are allowed:"
-			errStr += "  " + strings.Join(coreFields, "\n  ")
-			return fmt.Errorf(errStr, f)
+		if _, ok := validCompareFieldSet[f]; !ok {
+			return fmt.Errorf("field '%s' is invalid; allowed:\n  %s", f, strings.Join(compareFields, "\n  "))
 		}
 	}
 
-	// see if we should include IP as well.
+	effFields := make([]string, 0, len(fields)+1)
 	if header && inclIP {
-		// only include it automatically if not already specified in list.
-		hasIPField := false
+		hasIP := false
 		for _, f := range fields {
 			if f == "ip" {
-				hasIPField = true
+				hasIP = true
 				break
 			}
 		}
-		if !hasIPField {
-			fields = append([]string{"ip"}, fields...)
+		if !hasIP {
+			effFields = append(effFields, "ip")
 		}
 	}
+	effFields = append(effFields, fields...)
 
-	hdrs := make([]string, 0, len(fields))
-	rowFuncs := make([]func(*ipinfo.Core) string, 0, len(fields))
-	for _, f := range fields {
-		switch f {
-		case "asn":
-			hdrs = append(
-				hdrs,
-				"asn_id",
-				"asn_name",
-				"asn_domain",
-				"asn_route",
-				"asn_type",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCoreASN)
-		case "company":
-			hdrs = append(
-				hdrs,
-				"company_name",
-				"company_domain",
-				"company_type",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCoreCompany)
-		case "carrier":
-			hdrs = append(
-				hdrs,
-				"carrier_name",
-				"carrier_mcc",
-				"carrier_mnc",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCoreCarrier)
-		case "privacy":
-			hdrs = append(
-				hdrs,
-				"privacy_vpn",
-				"privacy_proxy",
-				"privacy_tor",
-				"privacy_relay",
-				"privacy_hosting",
-				"privacy_service",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacy)
-		case "abuse":
-			hdrs = append(
-				hdrs,
-				"abuse_address",
-				"abuse_country",
-				"abuse_country_name",
-				"abuse_email",
-				"abuse_name",
-				"abuse_network",
-				"abuse_phone",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuse)
-		case "domains":
-			hdrs = append(
-				hdrs,
-				"domains_total",
-			)
-			rowFuncs = append(rowFuncs, outputFieldCoreDomains)
-		default:
-			hdrs = append(hdrs, strings.ReplaceAll(f, ".", "_"))
+	if header {
+		hdrs := make([]string, len(effFields))
+		for i, f := range effFields {
+			hdrs[i] = strings.ReplaceAll(f, ".", "_")
 		}
-
-		// funcs now.
-		switch f {
-		case "ip":
-			rowFuncs = append(rowFuncs, outputFieldCoreIP)
-		case "hostname":
-			rowFuncs = append(rowFuncs, outputFieldCoreHostname)
-		case "anycast":
-			rowFuncs = append(rowFuncs, outputFieldCoreAnycast)
-		case "city":
-			rowFuncs = append(rowFuncs, outputFieldCoreCity)
-		case "region":
-			rowFuncs = append(rowFuncs, outputFieldCoreRegion)
-		case "country":
-			rowFuncs = append(rowFuncs, outputFieldCoreCountry)
-		case "country_name":
-			rowFuncs = append(rowFuncs, outputFieldCoreCountryName)
-		case "loc":
-			rowFuncs = append(rowFuncs, outputFieldCoreLoc)
-		case "org":
-			rowFuncs = append(rowFuncs, outputFieldCoreOrg)
-		case "postal":
-			rowFuncs = append(rowFuncs, outputFieldCorePostal)
-		case "timezone":
-			rowFuncs = append(rowFuncs, outputFieldCoreTimezone)
-		case "asn.id":
-			rowFuncs = append(rowFuncs, outputFieldCoreASNId)
-		case "asn.name", "asn.asn":
-			rowFuncs = append(rowFuncs, outputFieldCoreASNName)
-		case "asn.domain":
-			rowFuncs = append(rowFuncs, outputFieldCoreASNDomain)
-		case "asn.route":
-			rowFuncs = append(rowFuncs, outputFieldCoreASNRoute)
-		case "asn.type":
-			rowFuncs = append(rowFuncs, outputFieldCoreASNType)
-		case "company.name":
-			rowFuncs = append(rowFuncs, outputFieldCoreCompanyName)
-		case "company.domain":
-			rowFuncs = append(rowFuncs, outputFieldCoreCompanyDomain)
-		case "company.type":
-			rowFuncs = append(rowFuncs, outputFieldCoreCompanyType)
-		case "carrier.name":
-			rowFuncs = append(rowFuncs, outputFieldCoreCarrierName)
-		case "carrier.mcc":
-			rowFuncs = append(rowFuncs, outputFieldCoreCarrierMCC)
-		case "carrier.mnc":
-			rowFuncs = append(rowFuncs, outputFieldCoreCarrierMNC)
-		case "privacy.vpn":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyVPN)
-		case "privacy.proxy":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyProxy)
-		case "privacy.tor":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyTor)
-		case "privacy.relay":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyRelay)
-		case "privacy.hosting":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyHosting)
-		case "privacy.service":
-			rowFuncs = append(rowFuncs, outputFieldCorePrivacyService)
-		case "abuse.address":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseAddress)
-		case "abuse.country":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseCountry)
-		case "abuse.country_name":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseCountryName)
-		case "abuse.email":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseEmail)
-		case "abuse.name":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseName)
-		case "abuse.network":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbuseNetwork)
-		case "abuse.phone":
-			rowFuncs = append(rowFuncs, outputFieldCoreAbusePhone)
-		case "domains.total":
-			rowFuncs = append(rowFuncs, outputFieldCoreDomainsTotal)
-		}
+		fmt.Println(encodeToCsvLine(hdrs))
 	}
 
-	fmt.Println(strings.Join(hdrs, ","))
-	for _, d := range core {
-		row := make([]string, len(rowFuncs))
-		for i, rowFunc := range rowFuncs {
-			row[i] = rowFunc(d)
+	for _, ip := range order {
+		res := data[ip]
+		vals := make([]string, len(effFields))
+		for i, f := range effFields {
+			vals[i] = getCompareFieldValue(res, f)
 		}
-		fmt.Println(strings.Join(row, ","))
+		fmt.Println(encodeToCsvLine(vals))
 	}
-
 	return nil
-}
-
-func outputFieldBatchASNDetails(
-	asnDetails ipinfo.BatchASNDetails,
-	fields []string,
-	header bool,
-	inclASNId bool,
-) error {
-	// error on bad field.
-	for _, f := range fields {
-		hasField := false
-		for _, asnF := range asnFields {
-			if asnF == f {
-				hasField = true
-				break
-			}
-		}
-		if !hasField {
-			errStr := "field '%v' is invalid; the following are allowed:"
-			errStr += "  " + strings.Join(asnFields, "\n  ")
-			return fmt.Errorf(errStr, f)
-		}
-	}
-
-	// see if we should include ASN name as well.
-	if header && inclASNId {
-		// only include it automatically if not already specified in list.
-		hasASNIdField := false
-		for _, f := range fields {
-			if f == "id" || f == "asn" {
-				hasASNIdField = true
-				break
-			}
-		}
-		if !hasASNIdField {
-			fmt.Printf("id,")
-			fields = append([]string{"id"}, fields...)
-		}
-	}
-
-	hdrs := make([]string, 0, len(fields))
-	rowFuncs := make([]func(*ipinfo.ASNDetails) string, 0, len(fields))
-	for _, f := range fields {
-		hdrs = append(hdrs, strings.ReplaceAll(f, ".", "_"))
-
-		switch f {
-		case "id", "asn":
-			rowFuncs = append(rowFuncs, outputFieldASNId)
-		case "name":
-			rowFuncs = append(rowFuncs, outputFieldASNName)
-		case "country":
-			rowFuncs = append(rowFuncs, outputFieldASNCountry)
-		case "country_name":
-			rowFuncs = append(rowFuncs, outputFieldASNCountryName)
-		case "allocated":
-			rowFuncs = append(rowFuncs, outputFieldASNAllocated)
-		case "registry":
-			rowFuncs = append(rowFuncs, outputFieldASNRegistry)
-		case "domain":
-			rowFuncs = append(rowFuncs, outputFieldASNDomain)
-		case "num_ips":
-			rowFuncs = append(rowFuncs, outputFieldASNNumIPs)
-		case "prefixes":
-			rowFuncs = append(rowFuncs, outputFieldASNPrefixes)
-		case "prefixes6":
-			rowFuncs = append(rowFuncs, outputFieldASNPrefixes6)
-		case "peers":
-			rowFuncs = append(rowFuncs, outputFieldASNPeers)
-		case "upstreams":
-			rowFuncs = append(rowFuncs, outputFieldASNUpstreams)
-		case "downstreams":
-			rowFuncs = append(rowFuncs, outputFieldASNDownstreams)
-		}
-	}
-
-	fmt.Println(strings.Join(hdrs, ","))
-	for _, d := range asnDetails {
-		row := make([]string, len(rowFuncs))
-		for i, rowFunc := range rowFuncs {
-			row[i] = rowFunc(d)
-		}
-		fmt.Println(strings.Join(row, ","))
-	}
-
-	return nil
-}
-
-func outputFieldCoreIP(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.IP)
-}
-
-func outputFieldCoreHostname(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Hostname)
-}
-
-func outputFieldCoreAnycast(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Anycast)
-}
-
-func outputFieldCoreCity(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.City)
-}
-
-func outputFieldCoreRegion(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Region)
-}
-
-func outputFieldCoreCountry(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Country)
-}
-
-func outputFieldCoreCountryName(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.CountryName)
-}
-
-func outputFieldCoreLoc(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Location)
-}
-
-func outputFieldCoreOrg(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Org)
-}
-
-func outputFieldCorePostal(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Postal)
-}
-
-func outputFieldCoreTimezone(core *ipinfo.Core) string {
-	return encodeToCsvLine(core.Timezone)
-}
-
-func outputFieldCoreASN(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ",,,,"
-	}
-	return encodeToCsvLine([]string{
-		core.ASN.ASN,
-		core.ASN.Name,
-		core.ASN.Domain,
-		core.ASN.Route,
-		core.ASN.Type,
-	})
-}
-
-func outputFieldCoreASNId(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.ASN.ASN)
-}
-
-func outputFieldCoreASNName(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.ASN.Name)
-}
-
-func outputFieldCoreASNDomain(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.ASN.Domain)
-}
-
-func outputFieldCoreASNRoute(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.ASN.Route)
-}
-
-func outputFieldCoreASNType(core *ipinfo.Core) string {
-	if core.ASN == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.ASN.Type)
-}
-
-func outputFieldCoreCompany(core *ipinfo.Core) string {
-	if core.Company == nil {
-		return ",,"
-	}
-	return encodeToCsvLine([]string{
-		core.Company.Name,
-		core.Company.Domain,
-		core.Company.Type,
-	})
-}
-
-func outputFieldCoreCompanyName(core *ipinfo.Core) string {
-	if core.Company == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Company.Name)
-}
-
-func outputFieldCoreCompanyDomain(core *ipinfo.Core) string {
-	if core.Company == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Company.Domain)
-}
-
-func outputFieldCoreCompanyType(core *ipinfo.Core) string {
-	if core.Company == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Company.Type)
-}
-
-func outputFieldCoreCarrier(core *ipinfo.Core) string {
-	if core.Carrier == nil {
-		return ",,"
-	}
-	return encodeToCsvLine([]string{
-		core.Carrier.Name,
-		core.Carrier.MCC,
-		core.Carrier.MNC,
-	})
-}
-
-func outputFieldCoreCarrierName(core *ipinfo.Core) string {
-	if core.Carrier == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Carrier.Name)
-}
-
-func outputFieldCoreCarrierMCC(core *ipinfo.Core) string {
-	if core.Carrier == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Carrier.MCC)
-}
-
-func outputFieldCoreCarrierMNC(core *ipinfo.Core) string {
-	if core.Carrier == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Carrier.MNC)
-}
-
-func outputFieldCorePrivacy(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ",,,,,"
-	}
-	return encodeToCsvLine([]string{
-		strconv.FormatBool(core.Privacy.VPN),
-		strconv.FormatBool(core.Privacy.Proxy),
-		strconv.FormatBool(core.Privacy.Tor),
-		strconv.FormatBool(core.Privacy.Relay),
-		strconv.FormatBool(core.Privacy.Hosting),
-		core.Privacy.Service,
-	})
-}
-
-func outputFieldCorePrivacyVPN(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.VPN)
-}
-
-func outputFieldCorePrivacyProxy(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.Proxy)
-}
-
-func outputFieldCorePrivacyTor(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.Tor)
-}
-
-func outputFieldCorePrivacyRelay(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.Relay)
-}
-
-func outputFieldCorePrivacyHosting(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.Hosting)
-}
-
-func outputFieldCorePrivacyService(core *ipinfo.Core) string {
-	if core.Privacy == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Privacy.Service)
-}
-
-func outputFieldCoreAbuse(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ",,,,,,"
-	}
-	return encodeToCsvLine([]string{
-		core.Abuse.Address,
-		core.Abuse.Country,
-		core.Abuse.CountryName,
-		core.Abuse.Email,
-		core.Abuse.Name,
-		core.Abuse.Network,
-		core.Abuse.Phone,
-	})
-}
-
-func outputFieldCoreAbuseAddress(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Address)
-}
-
-func outputFieldCoreAbuseCountry(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Country)
-}
-
-func outputFieldCoreAbuseCountryName(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.CountryName)
-}
-
-func outputFieldCoreAbuseEmail(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Email)
-}
-
-func outputFieldCoreAbuseName(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Name)
-}
-
-func outputFieldCoreAbuseNetwork(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Network)
-}
-
-func outputFieldCoreAbusePhone(core *ipinfo.Core) string {
-	if core.Abuse == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Abuse.Phone)
-}
-
-func outputFieldCoreDomains(core *ipinfo.Core) string {
-	if core.Domains == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Domains.Total)
-}
-
-func outputFieldCoreDomainsTotal(core *ipinfo.Core) string {
-	if core.Domains == nil {
-		return ""
-	}
-	return encodeToCsvLine(core.Domains.Total)
-}
-
-func outputFieldASNId(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.ASN)
-}
-
-func outputFieldASNName(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Name)
-}
-
-func outputFieldASNCountry(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Country)
-}
-
-func outputFieldASNCountryName(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.CountryName)
-}
-
-func outputFieldASNAllocated(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Allocated)
-}
-
-func outputFieldASNRegistry(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Registry)
-}
-
-func outputFieldASNDomain(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Domain)
-}
-
-func outputFieldASNNumIPs(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.NumIPs)
-}
-
-func outputFieldASNPrefixes(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Prefixes)
-}
-
-func outputFieldASNPrefixes6(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Prefixes6)
-}
-
-func outputFieldASNPeers(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Peers)
-}
-
-func outputFieldASNUpstreams(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Upstreams)
-}
-
-func outputFieldASNDownstreams(d *ipinfo.ASNDetails) string {
-	return encodeToCsvLine(d.Downstreams)
 }

@@ -11,7 +11,7 @@ import (
 )
 
 var progBase = filepath.Base(os.Args[0])
-var version = "3.3.4"
+var version = "3.3.4-dual"
 
 // global flags.
 var fHelp bool
@@ -37,21 +37,12 @@ func main() {
 	switch {
 	case iputil.StrIsIPStr(cmd):
 		err = cmdIP(cmd)
-	case iputil.StrIsASNStr(cmd):
-		asn := strings.ToUpper(cmd)
-		err = cmdASNSingle(asn)
 	case len(cmd) >= 3 && strings.IndexByte(cmd, '.') != -1:
 		err = cmdDomain(cmd)
 	case cmd == "myip":
 		err = cmdMyIP()
 	case cmd == "bulk":
 		err = cmdBulk()
-	case cmd == "asn":
-		err = cmdASN()
-	case cmd == "summarize" || cmd == "sum":
-		err = cmdSum()
-	case cmd == "map":
-		err = cmdMap()
 	case cmd == "prips":
 		err = cmdPrips()
 	case cmd == "grepip":
@@ -76,18 +67,12 @@ func main() {
 		err = cmdMmdb()
 	case cmd == "calc":
 		err = cmdCalc()
-	case cmd == "download":
-		err = cmdDownload()
 	case cmd == "tool":
 		err = cmdTool()
 	case cmd == "cache":
 		err = cmdCache()
 	case cmd == "config":
 		err = cmdConfig()
-	case cmd == "quota":
-		err = cmdQuota()
-	case cmd == "init":
-		err = cmdInit()
 	case cmd == "logout":
 		err = cmdLogout()
 	case cmd == "completion":
@@ -100,5 +85,6 @@ func main() {
 
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "err: %v\n", err)
+		os.Exit(1)
 	}
 }

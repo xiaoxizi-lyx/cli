@@ -9,15 +9,14 @@ import (
 	"sort"
 	"time"
 
-	"github.com/ipinfo/go/v2/ipinfo"
 	"go.etcd.io/bbolt"
 )
 
 const (
 	II_CACHE_VTYPE_STRING = iota
 	II_CACHE_VTYPE_MAP
-	II_CACHE_VTYPE_CORE
-	II_CACHE_VTYPE_ASN
+	II_CACHE_VTYPE_IPLARK = 10
+	II_CACHE_VTYPE_LITE   = 11
 )
 
 var II_CACHE_BUCKET []byte = []byte("ii")
@@ -41,17 +40,17 @@ type CacheItemMap struct {
 	Data map[string]interface{} `json:"d"`
 }
 
-type CacheItemCore struct {
+type CacheItemIPLark struct {
 	CacheItem
-	Data *ipinfo.Core `json:"d"`
+	Data *IPLarkResult `json:"d"`
 }
 
-type CacheItemASN struct {
+type CacheItemLite struct {
 	CacheItem
-	Data *ipinfo.ASNDetails `json:"d"`
+	Data *IPInfoLiteResult `json:"d"`
 }
 
-// Returns the path to the cache database file.
+// BoltdbCachePath returns the path to the cache database file.
 func BoltdbCachePath() (string, error) {
 	confDir, err := getConfigDir()
 	if err != nil {
@@ -61,21 +60,18 @@ func BoltdbCachePath() (string, error) {
 	return filepath.Join(confDir, "cache.boltdb"), nil
 }
 
-// Create a new Boltdb-based cache.
+// NewBoltdbCache creates a new Boltdb-based cache.
 func NewBoltdbCache() (*BoltdbCache, error) {
-	// get path to database file.
 	path, err := BoltdbCachePath()
 	if err != nil {
 		return nil, err
 	}
 
-	// open db.
 	db, err := bbolt.Open(path, 0660, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error opening database: %w", err)
 	}
 
-	// creating root bucket.
 	err = db.Update(func(t *bbolt.Tx) error {
 		_, err := t.CreateBucketIfNotExists(II_CACHE_BUCKET)
 		if err != nil {
@@ -84,15 +80,21 @@ func NewBoltdbCache() (*BoltdbCache, error) {
 		return nil
 	})
 	if err != nil {
+		db.Close()
 		return nil, fmt.Errorf("error setting up db: %w", err)
 	}
 
 	return &BoltdbCache{db: db}, nil
 }
 
-// Gets the value associated with `key` in the cache.
-//
-// This implements `Get` from the IPinfo Go SDK cache interface.
+func (c *BoltdbCache) Close() error {
+	if c == nil || c.db == nil {
+		return nil
+	}
+	return c.db.Close()
+}
+
+// Get returns the value associated with key if present and unexpired.
 func (c *BoltdbCache) Get(key string) (interface{}, error) {
 	var i interface{}
 	var created time.Time
@@ -110,9 +112,7 @@ func (c *BoltdbCache) Get(key string) (interface{}, error) {
 		return nil, err
 	}
 
-	// update val.
 	if time.Since(created) > 24*time.Hour {
-		// has it expired? if so, delete it and return as if we don't have it.
 		err := c.del(key)
 		if err == nil {
 			err = errors.New("key does not exist")
@@ -120,27 +120,20 @@ func (c *BoltdbCache) Get(key string) (interface{}, error) {
 		return nil, err
 	}
 
-	// update the same item with an updated last-accessed.
-	c.set(key, CacheItem{LastAccessed: time.Now(), Created: created}, i)
+	_ = c.set(key, CacheItem{LastAccessed: time.Now(), Created: created}, i)
 	return i, nil
 }
 
-// Sets `key` to `val` in the cache.
-//
-// This implements `Set` from the IPinfo Go SDK cache interface.
+// Set stores key mapped to val.
 func (c *BoltdbCache) Set(key string, val interface{}) error {
-	// if the cache is too full, delete a bunch of stuff in bulk before
-	// proceeding.
 	if c.isTooFull() {
 		c.delBulk()
 	}
 
-	// set value.
 	now := time.Now()
 	return c.set(key, CacheItem{LastAccessed: now, Created: now}, val)
 }
 
-// Encodes some data into raw bytes for the cache.
 func (c *BoltdbCache) encode(
 	lat time.Time,
 	created time.Time,
@@ -149,7 +142,6 @@ func (c *BoltdbCache) encode(
 	var t byte
 	var i interface{}
 
-	// get the right output type.
 	cacheItem := CacheItem{
 		LastAccessed: lat,
 		Created:      created,
@@ -161,39 +153,35 @@ func (c *BoltdbCache) encode(
 	case map[string]interface{}:
 		t = II_CACHE_VTYPE_MAP
 		i = CacheItemMap{CacheItem: cacheItem, Data: dConcrete}
-	case *ipinfo.ASNDetails:
-		t = II_CACHE_VTYPE_ASN
-		i = CacheItemASN{CacheItem: cacheItem, Data: dConcrete}
-	case *ipinfo.Core:
-		t = II_CACHE_VTYPE_CORE
-		i = CacheItemCore{CacheItem: cacheItem, Data: dConcrete}
+	case *IPLarkResult:
+		t = II_CACHE_VTYPE_IPLARK
+		i = CacheItemIPLark{CacheItem: cacheItem, Data: dConcrete}
+	case *IPInfoLiteResult:
+		t = II_CACHE_VTYPE_LITE
+		i = CacheItemLite{CacheItem: cacheItem, Data: dConcrete}
 	default:
 		return nil, fmt.Errorf("unrecognized type '%v' in cache encoding", reflect.TypeOf(d))
 	}
 
-	// encode as json.
 	dEncoded, err := json.Marshal(i)
 	if err != nil {
 		return nil, fmt.Errorf("could not encode bytes: %w", err)
 	}
 
-	// add a single type byte at the end for decoding purposes.
 	dEncoded = append(dEncoded, t)
-
 	return dEncoded, nil
 }
 
-// function to decode rawdata and return
 func (c *BoltdbCache) decode(
 	data []byte,
 ) (time.Time, time.Time, interface{}, error) {
-	// last byte contains type info.
-	t := data[len(data)-1]
+	if len(data) == 0 {
+		return time.Now(), time.Now(), nil, errors.New("empty cache entry")
+	}
 
-	// get remaining data minus type byte.
+	t := data[len(data)-1]
 	data = data[:len(data)-1]
 
-	// get right decode type.
 	var err error
 	switch t {
 	case II_CACHE_VTYPE_STRING:
@@ -204,19 +192,19 @@ func (c *BoltdbCache) decode(
 		}
 	case II_CACHE_VTYPE_MAP:
 		i := CacheItemMap{}
-		err := json.Unmarshal(data, &i)
+		err = json.Unmarshal(data, &i)
 		if err == nil {
 			return i.LastAccessed, i.Created, i.Data, nil
 		}
-	case II_CACHE_VTYPE_CORE:
-		i := CacheItemCore{}
-		err := json.Unmarshal(data, &i)
+	case II_CACHE_VTYPE_IPLARK:
+		i := CacheItemIPLark{}
+		err = json.Unmarshal(data, &i)
 		if err == nil {
 			return i.LastAccessed, i.Created, i.Data, nil
 		}
-	case II_CACHE_VTYPE_ASN:
-		i := CacheItemASN{}
-		err := json.Unmarshal(data, &i)
+	case II_CACHE_VTYPE_LITE:
+		i := CacheItemLite{}
+		err = json.Unmarshal(data, &i)
 		if err == nil {
 			return i.LastAccessed, i.Created, i.Data, nil
 		}
@@ -252,7 +240,6 @@ func (c *BoltdbCache) set(
 		if err != nil {
 			return fmt.Errorf("error in adding data: %w", err)
 		}
-
 		return nil
 	})
 }
@@ -273,30 +260,20 @@ type latKey struct {
 
 type latKeys []latKey
 
-func (s latKeys) Len() int {
-	return len(s)
-}
-
-func (s latKeys) Less(i, j int) bool {
-	return s[i].lat.Before(s[j].lat)
-}
-
-func (s latKeys) Swap(i, j int) {
-	tmp := s[i]
-	s[i] = tmp
-	s[j] = tmp
-}
+func (s latKeys) Len() int           { return len(s) }
+func (s latKeys) Less(i, j int) bool { return s[i].lat.Before(s[j].lat) }
+func (s latKeys) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
 
 func (c *BoltdbCache) delBulk() {
 	c.db.Update(func(t *bbolt.Tx) error {
 		bucket := t.Bucket(II_CACHE_BUCKET)
 
-		// collect all keys with their last-accessed timestamp.
 		lats := make(latKeys, 0, bucket.Stats().KeyN)
 		err := bucket.ForEach(func(k, v []byte) error {
 			lat, _, _, err := c.decode(v)
 			if err != nil {
-				return err
+				// skip unrecognizable legacy entries.
+				return nil
 			}
 			lats = append(lats, latKey{k: string(k), lat: lat})
 			return nil
@@ -305,7 +282,6 @@ func (c *BoltdbCache) delBulk() {
 			return err
 		}
 
-		// sort by last-accessed timestamp, and delete the oldest 10k in bulk.
 		sort.Sort(lats)
 		upperLimit := len(lats)
 		if upperLimit > 10000 {
