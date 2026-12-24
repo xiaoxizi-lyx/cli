@@ -1,403 +1,392 @@
-# [<img src="https://ipinfo.io/static/ipinfo-small.svg" alt="IPinfo" width="24"/>](https://ipinfo.io/) IPinfo CLI
+# IPinfo / iplark 双源对比 CLI
 
-This is the official CLI for the [IPinfo.io](https://ipinfo.io) IP address API,
-allowing you to:
+本仓库基于上游 [ipinfo/cli](https://github.com/ipinfo/cli)（`3.3.4`）改造，用于**同时并发查询 `iplark` 与 `IPinfo Lite` 两个 API**，将 8 个重叠字段并排对比、将 `iplark` 独有的 24 个字段单独展示，并完整保留了原版全部离线 IP / CIDR / MMDB 工具。
 
-- Look up IP details in bulk or one-by-one.
-- Look up ASN details.
-- Summarize the details of up to 1000 IPs at a time.
-- Open a map of IP locations for any set of IPs.
-- Filter IPv4 & IPv6 addresses from any input.
-- Print out IP lists for any CIDR or IP range.
-- And more!
+- 默认并发双源对比（`compare`），支持单源降级（任一接口异常时不阻断另一源输出）。
+- 自动检测终端宽度：宽屏（≥ 110 列）左右双栏并排，窄屏或重定向时上下分块。
+- 内置 ANSI 颜色码剥离与东亚宽字符（中文）宽度对齐，中英文混排时表格竖线严格对齐。
+- 支持轻度归一化与差异高亮，区分硬差异（`≠`）与软差异（`~`）。
+- 完整保留 `iplark` 全部 32 个字段，并支持 `pretty` / `json` / `yaml` / `csv` / `--raw` / `-f` 字段提取。
+- 按 `iplark:<ip>` 与 `lite:<ip>` 独立使用 BoltDB 本地缓存（24 小时过期）。
+- 本地跳过私网与保留地址（bogon），不消耗 API 请求。
+- `myip` 通过 IPinfo Lite `/lite/me` 获取本机公网 IP，再补查 `iplark` 形成完整对比（节省一次请求）。
+- `bulk` / 管道输入采用有限并发池并自动去重（默认 `--concurrency 5`）。
 
-## Installation
+> 本仓库为公开 fork，**未硬编码任何私有 `iplark` 接口地址或密钥**；查询 `iplark` 前需自行通过环境变量 `IPLARK_API_URL` 或配置文件指定端点。
 
-The `ipinfo` CLI is available for download via multiple mechanisms.
+---
 
-### macOS
+## 与上游 `ipinfo/cli` 的差异
 
-```bash
-brew install ipinfo-cli
-```
+- **新增 / 改造**：`<ip>`、`<domain>`、`myip`、`bulk`、stdin 管道默认查询、`cache`、`config`、`logout`。
+- **完整保留（离线工具）**：`prips`、`grepip`、`grepdomain`、`matchip`、`cidr2range`、`cidr2ip`、`range2cidr`、`range2ip`、`splitcidr`、`randip`、`mmdb`、`calc`、`tool`、`completion`、`version`。
+- **已移除（依赖 IPinfo 官方专有端点）**：`<ASN>`、`asn`、`summarize`/`sum`、`map`、`quota`、`download`、`init` 以及 `ipinfo/api/` 目录。
 
-OR to install the latest `amd64` version without automatic updates:
+---
 
-```bash
-curl -Ls https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/macos.sh | sh
-```
+## 安装
 
-### Ubuntu PPA
+### 方式一：下载预编译二进制（推荐）
 
-_Note_: this installs our full suite of binaries and keeps them up-to-date.
+前往 [Releases](https://github.com/xiaoxizi-lyx/cli/releases/tag/ipinfo-3.3.4-dual) 下载对应平台的归档文件或 `.deb` 包：
 
-```bash
-echo "deb [trusted=yes] https://ppa.ipinfo.net/ /" | sudo tee  "/etc/apt/sources.list.d/ipinfo.ppa.list"
-sudo apt update
-sudo apt install ipinfo
-```
+- **Linux (`.deb`)**：`amd64`、`386`、`arm`、`arm64`
+  ```bash
+  curl -LO https://github.com/xiaoxizi-lyx/cli/releases/download/ipinfo-3.3.4-dual/ipinfo_3.3.4-dual_linux_amd64.deb
+  sudo dpkg -i ipinfo_3.3.4-dual_linux_amd64.deb
+  ```
+- **通用归档**：Windows 为 `.zip`，其余平台为 `.tar.gz`：
+  ```bash
+  # 将 PLAT 替换为下方支持的平台标识
+  PLAT=linux_amd64
+  curl -LO https://github.com/xiaoxizi-lyx/cli/releases/download/ipinfo-3.3.4-dual/ipinfo_3.3.4-dual_${PLAT}.tar.gz
+  tar -xvf ipinfo_3.3.4-dual_${PLAT}.tar.gz
+  sudo mv ipinfo_3.3.4-dual_${PLAT} /usr/local/bin/ipinfo
+  ```
 
-### Debian / Ubuntu
+支持的 OS 与架构组合：
 
-_Note_: this is a one-time installation; updates are not automatic. Use the PPA
-for automatic updates.
-
-```bash
-curl -Ls https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/deb.sh | sh
-```
-
-OR
-
-```bash
-curl -LO https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/ipinfo_3.3.4_linux_{arch}.deb
-sudo dpkg -i ipinfo_3.3.4_linux_{arch}.deb
-```
-
-where `{arch}` can be 386, amd64, arm, or arm64.
-
-### FreeBSD
-
-```bash
-cd /usr/ports/net/ipinfo-cli && make install clean
-```
-
-### Arch linux
-
-```bash
-git clone https://aur.archlinux.org/ipinfo-cli.git
-makepkg -si
-```
-
-### Windows Powershell
-
-_Note_: run powershell as administrator before executing this command.
-
-```bash
-iwr -useb https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/windows.ps1 | iex
-```
-
-### Scoop
-
-```bash
-scoop install ipinfo-cli
-```
-
-### Docker
-
-```bash
-docker run --rm -it ipinfo/ipinfo:3.3.4
-```
-
-To save the CLI's config, add `-v "/path_to_config:/root/.config/ipinfo"`. For
-example, the following command saves the config to the `ipinfo` directory in
-the current working directory.
-
-```bash
-docker run --rm -it -v "$PWD/ipinfo:/root/.config/ipinfo" ipinfo/ipinfo:3.3.4
-```
-
-### Using `go install`
-
-Make sure that `$GOPATH/bin` is in your `$PATH`, because that's where this gets
-installed:
-
-```bash
-go install github.com/ipinfo/cli/ipinfo@latest
-```
-
-### Using `curl`/`wget`
-
-The pre-built binaries for all platforms are available on GitHub via artifacts
-in releases. You need to simply download, unpack and move them to your shell's
-binary search path.
-
-The following OS & arch combinations are supported (if you use one not listed
-on here, please open an issue):
-
-```
-darwin_amd64
-darwin_arm64
-dragonfly_amd64
-freebsd_386
-freebsd_amd64
-freebsd_arm
-freebsd_arm64
-linux_386
-linux_amd64
-linux_arm
-linux_arm64
-netbsd_386
-netbsd_amd64
-netbsd_arm
-netbsd_arm64
-openbsd_386
-openbsd_amd64
-openbsd_arm
-openbsd_arm64
+```text
+darwin_amd64     darwin_arm64     dragonfly_amd64
+freebsd_386      freebsd_amd64    freebsd_arm      freebsd_arm64
+linux_386        linux_amd64      linux_arm        linux_arm64
+netbsd_386       netbsd_amd64     netbsd_arm       netbsd_arm64
+openbsd_386      openbsd_amd64    openbsd_arm      openbsd_arm64
 solaris_amd64
-windows_386
-windows_amd64
-windows_arm64
+windows_386      windows_amd64    windows_arm64
 ```
 
-After choosing a platform `PLAT` from above, run:
+### 方式二：从源码编译
+
+需要 Go 1.20 及以上版本（仓库自带 `vendor/`，支持离线编译）：
 
 ```bash
-# for Windows, use ".zip" instead of ".tar.gz"
-curl -LO https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/ipinfo_3.3.4_${PLAT}.tar.gz
-# OR
-wget https://github.com/ipinfo/cli/releases/download/ipinfo-3.3.4/ipinfo_3.3.4_${PLAT}.tar.gz
-
-tar -xvf ipinfo_3.3.4_${PLAT}.tar.gz
-sudo mv ipinfo_3.3.4_${PLAT} /usr/local/bin/ipinfo
+git clone https://github.com/xiaoxizi-lyx/cli.git
+cd cli
+go build -mod=vendor -o ipinfo ./ipinfo
 ```
 
-### Using `git`
-
-Installing from source requires at least the Golang version specified in
-`go.mod`. You can install the Golang toolchain from
-[the official site](https://golang.org/doc/install).
-
-Once the correct Golang version is installed, simply clone the repository and
-install the binary:
+也可以直接安装到 `$GOPATH/bin`：
 
 ```bash
-git clone https://github.com/ipinfo/cli ipinfo-cli
-cd ipinfo-cli
-go install ./ipinfo/
-$GOPATH/bin/ipinfo
+go install -mod=vendor ./ipinfo
 ```
 
-You can add `$GOPATH/bin` to your `$PATH` to access `ipinfo` directly from
-anywhere.
+---
 
-Alternatively, you can do the following to output the binary somewhere
-specific:
+## 配置与认证
+
+两个数据源均采用 `Authorization: Bearer <token>` 认证。
+
+### 环境变量
+
+| 变量名 | 说明 |
+| --- | --- |
+| `IPLARK_API_URL` | `iplark` 接口根地址（查询时自动拼接 `?ip=<ip>`）；未在配置中设置 `iplark_base_url` 时**必填** |
+| `IPLARK_KEY` | `iplark` API Bearer Token |
+| `IPINFO_KEY` | IPinfo Lite API Bearer Token（优先于 `IPINFO_TOKEN`） |
+| `IPINFO_TOKEN` | IPinfo Lite API Bearer Token（回退兼容） |
+| `IPINFO_LITE_URL` | 可选，覆盖 IPinfo Lite 接口根地址（默认 `https://api.ipinfo.io`） |
+| `NO_COLOR` | 非空时禁用终端彩色输出 |
+
+**Token 读取优先级**：
+- `iplark`：`--iplark-token` → `IPLARK_KEY` → `config.json` 中的 `iplark_token`
+- `IPinfo Lite`：`--ipinfo-token` → `IPINFO_KEY` → `IPINFO_TOKEN` → `config.json` 中的 `token` → 系统钥匙串
+- `-t` / `--token` 为快捷参数：在 `--only lite` 时作为 IPinfo Token，其余模式作为 `iplark` Token
+
+示例：
 
 ```bash
-git clone https://github.com/ipinfo/cli ipinfo-cli
-cd ipinfo-cli
-go build -o <path> ./ipinfo/
+export IPLARK_API_URL="https://your-iplark-endpoint.example.com"
+export IPLARK_KEY="your_iplark_token"
+export IPINFO_KEY="your_ipinfo_lite_token"
 ```
 
-Replace `<path>` with the required location.
+### 配置文件（`ipinfo config`）
 
-## Additional CLIs
+配置文件位于系统用户配置目录下的 `ipinfo/config.json`（权限 `0600`），可用 `ipinfo config` 修改：
 
-The `ipinfo` CLI has some subcommands like `grepip`, `grepdomain`, `matchip`,
-`prips`, `cidr2range`, `cidr2ip`, `range2cidr`, `range2ip`, `splitcidr`,
-`randip` and `mmdb` which are also shipped as standalone binaries.
+```bash
+ipinfo config iplark_base_url=https://your-iplark-endpoint.example.com
+ipinfo config iplark_token=<tok> token=<ipinfo_tok>
+ipinfo config default_mode=compare lang=both layout=auto concurrency=5 cache=enable
+```
 
-These binaries are available via all the **same installation methods** as
-mentioned above for `ipinfo`, except you must change only the name to the name
-of the subcommand, and choose the appropriate version.
+支持的配置键：
 
-Currently these subcommands are separately shipped:
+| 配置键 | 可选值 / 说明 |
+| --- | --- |
+| `cache` | `enable` / `disable`，是否启用本地 BoltDB 缓存 |
+| `default_mode` | `compare`（默认）/ `iplark` / `lite` |
+| `lang` | `both`（默认）/ `zh` / `en`，控制 `iplark_only` 地名显示语言 |
+| `layout` | `auto`（默认）/ `side` / `stack` |
+| `concurrency` | 正整数，批量查询最大并发数（默认 `5`） |
+| `iplark_base_url` | `iplark` 接口根地址（优先级低于 `IPLARK_API_URL`） |
+| `ipinfo_lite_base_url` | 覆盖 IPinfo Lite 根地址（优先级低于 `IPINFO_LITE_URL`） |
+| `iplark_token` | 将 `iplark` Token 写入 `config.json` |
+| `token` | 保存 IPinfo Lite Token（优先存入系统钥匙串，不可用时回退至 `config.json`） |
 
-| CLI        | Version                                                               |
-| ---------- | --------------------------------------------------------------------- |
-| grepip     | [3.3.4](https://github.com/ipinfo/cli/releases/tag/grepip-3.3.4)      |
-| grepdomain | [3.3.4](https://github.com/ipinfo/cli/releases/tag/grepdomain-3.3.4)  |
-| matchip    | [3.3.4](https://github.com/ipinfo/cli/releases/tag/matchip-3.3.4)     |
-| prips      | [3.3.4](https://github.com/ipinfo/cli/releases/tag/prips-3.3.4)       |
-| cidr2range | [3.3.4](https://github.com/ipinfo/cli/releases/tag/cidr2range-3.3.4)  |
-| cidr2ip    | [3.3.4](https://github.com/ipinfo/cli/releases/tag/cidr2ip-3.3.4)     |
-| range2cidr | [3.3.4](https://github.com/ipinfo/cli/releases/tag/range2cidr-3.3.4)  |
-| range2ip   | [3.3.4](https://github.com/ipinfo/cli/releases/tag/range2ip-3.3.4)    |
-| randip     | [3.3.4](https://github.com/ipinfo/cli/releases/tag/randip-3.3.4)      |
-| splitcidr  | [3.3.4](https://github.com/ipinfo/cli/releases/tag/splitcidr-3.3.4)   |
-| mmdb       | [1.4.2](https://github.com/ipinfo/mmdbctl/releases/tag/mmdbctl-1.4.2) |
+清除已保存的 Token 或本地缓存：
 
-## Quick Start
+```bash
+ipinfo logout
+ipinfo cache clear
+```
 
-This will help you quickly get started with the `ipinfo` CLI.
+---
 
-### Default Help Message
+## API 契约说明
 
-By default, invoking the CLI shows a help message:
+### `iplark` 接口
+
+- **请求**：`GET <IPLARK_API_URL>?ip=<ip>`
+- **请求头**：`Authorization: Bearer <IPLARK_KEY>`、`Accept: application/json`
+- **期望 JSON 结构**（共 32 个字段）：
+
+```json
+{
+  "ip": "8.8.8.8",
+  "geo": {
+    "rir": "ARIN",
+    "continent": "北美洲",
+    "continent_en": "North America",
+    "continent_code": "NA",
+    "country": "美国",
+    "country_en": "United States",
+    "country_code": "US",
+    "region": "加利福尼亚州",
+    "region_en": "California",
+    "city": "芒廷维尤",
+    "city_en": "Mountain View",
+    "district": "",
+    "district_en": "",
+    "longitude": "-122.118",
+    "latitude": "38.009",
+    "timezone": "America/Los_Angeles",
+    "carrier": "",
+    "org": "Google LLC",
+    "org_en": "Google LLC",
+    "isp": "Google LLC",
+    "asn": "AS15169",
+    "domain": "google.com",
+    "is_anycast": true
+  },
+  "privacy": {
+    "type": "hosting",
+    "is_datacenter": true,
+    "is_anonymous": false,
+    "is_relay": false,
+    "is_tor": false,
+    "is_known_bot": false
+  },
+  "threat_intelligence": {
+    "is_threat": false
+  },
+  "proxy_intelligence": {
+    "is_proxy": false
+  }
+}
+```
+
+### `IPinfo Lite` 接口
+
+- **单 IP 查询**：`GET <IPINFO_LITE_URL>/lite/<ip>`
+- **本机 IP 查询（`myip`）**：`GET <IPINFO_LITE_URL>/lite/me`
+- **请求头**：`Authorization: Bearer <IPINFO_KEY>`
+- **JSON 结构**（共 8 个字段）：`ip`、`asn`、`as_name`、`as_domain`、`country_code`、`country`、`continent_code`、`continent`。
+
+---
+
+## 快速上手
+
+### 查看帮助
 
 ```bash
 ipinfo
-```
-
-![ipinfo](gif/default.gif)
-
-### Login
-
-If you have a token, log in with it first. You can continue without a token,
-but there will be limited data output and some features (like bulk lookups)
-will not be available. Get your token for free at
-[https://ipinfo.io/signup](https://ipinfo.io/signup?ref=cli).
-
-```bash
-ipinfo init
-```
-
-### My IP
-
-You can quickly look up details of your own IP with `myip`:
-
-```bash
-ipinfo myip
-```
-
-![ipinfo myip](gif/myip.gif)
-
-### Any IP
-
-You can see the details of any IP by specifying it:
-
-```bash
-ipinfo 8.8.8.8
-```
-
-![ipinfo myip](gif/ip8.8.8.8.gif)
-
-### Piping
-
-You can pipe IPs in and get their results in bulk (this requires a token):
-
-```bash
-cat ips.txt | ipinfo | less
-```
-
-![cat ips.txt | ipinfo](gif/cat.gif)
-
-Here's the CSV version of that:
-
-```bash
-cat ips.txt | ipinfo -c | less
-```
-
-![cat ips.txt | ipinfo -c](gif/cat-csv.gif)
-
-### Field Filter
-
-In case you only needed a single field from a bunch of IPs:
-
-```bash
-cat ips.txt | ipinfo -f hostname
-```
-
-![cat ips.txt | ipinfo](gif/hostname.gif)
-
-### Bulk
-
-The above commands implicitly run the `bulk` subcommand on the input. You can
-manually specify bulk and input IPs on the command line:
-
-```bash
-ipinfo bulk 1.1.1.0/30 8.8.8.0/30 9.9.9.0/30 | less
-```
-
-![ipinfo bulk](gif/bulk.gif)
-
-### Summarize
-
-IP details can be summarized similar to what's provided by
-https://ipinfo.io/tools/summarize-ips:
-
-```bash
-cat lk-ips.txt | ipinfo summarize
-```
-
-![ipinfo summarize](gif/summarize.gif)
-
-There are many more features available, so for full details, consult the `-h`
-or `--help` message for each command. For example:
-
-```bash
 ipinfo 8.8.8.8 --help
 ```
 
-## Auto-Completion
+### 单 IP / 域名双源对比
 
-Auto-completion is supported for at least the following shells:
-
-```
-bash
-zsh
-fish
+```bash
+ipinfo 1.1.1.1
+ipinfo example.com
 ```
 
-NOTE: it may work for other shells as well because the implementation is in
-Golang and is not necessarily shell-specific.
+宽屏下双栏对比输出示例（`1.1.1.1`）：
 
-### Installation
+```text
+IP: 1.1.1.1  |  iplark: 251ms  |  lite: 140ms  |  Match: 3/8
+──────────────────────────────────────────────────────────────┬─────────────────────────────────────────────────────
+Shared (iplark vs lite)                                       │ iplark Only
+──────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────
+  field          iplark                 lite                  │ [Geo]
+= ip             1.1.1.1                1.1.1.1               │ ZH Geo    北美洲 / 美国
+≠ country_code   US                     AU                    │ ZH Loc    -
+~ country        United States          Australia             │ EN Loc    -
+≠ continent_code NA                     OC                    │ Coord     37.750, -97.820
+~ continent      North America          Oceania               │ Timezone  America/Chicago
+= asn            AS13335                AS13335               │ RIR       APNIC  |  Anycast: true
+~ as_name        APNIC Research and D…  Cloudflare, Inc.      │ [Network]
+= as_domain      cloudflare.com         cloudflare.com        │ ISP       Cloudflare, Inc.
+                                                              │ Org       APNIC Research and Development
+                                                              │ Carrier   -
+                                                              │ [Privacy & Risk]
+                                                              │ Type      hosting
+                                                              │ datacenter  true     proxy       false
+                                                              │ anonymous   false    relay       false
+                                                              │ tor         false    known_bot   false
+                                                              │ threat      false
+```
 
-Installing auto-completions is as simple as running one command (works for
-`bash`, `zsh` and `fish` shells):
+状态符号含义：
+
+| 符号 | 含义 |
+| --- | --- |
+| `=` | 两源精确一致（淡绿） |
+| `≈` | 归一化后一致，例如忽略大小写、尾点或 `Netherlands` ↔ `The Netherlands`（绿） |
+| `~` | 软差异：`country`、`continent`、`as_name`、`as_domain` 不一致（黄） |
+| `≠` | 硬差异：`ip`、`country_code`、`continent_code`、`asn` 不一致（红） |
+| `•` | 单源模式或仅一侧有数据 |
+
+### 常用参数组合
+
+```bash
+# 强制左右双栏 / 上下分块
+ipinfo 8.8.8.8 --layout side
+ipinfo 8.8.8.8 --layout stack
+
+# 只看存在差异的共享字段（右侧独有与风险字段仍保留）
+ipinfo 1.1.1.1 --diff-only
+
+# 控制右侧地名语言：both / zh / en
+ipinfo 8.8.8.8 --lang zh
+
+# 仅查询单个数据源
+ipinfo 1.1.1.1 --only iplark
+ipinfo 1.1.1.1 --only lite
+
+# 查询本机公网 IP（先调用 /lite/me，再补查 iplark）
+ipinfo myip
+
+# 输出结构化 JSON / YAML / CSV 或原始两源 JSON
+ipinfo 8.8.8.8 -j
+ipinfo 8.8.8.8 -y
+ipinfo 8.8.8.8 -c
+ipinfo 8.8.8.8 --raw
+
+# 只提取指定字段（逗号分隔）
+ipinfo 8.8.8.8 -f summary.match,shared.country_code.match,iplark_only.geo.city,iplark_only.threat_intelligence.is_threat
+```
+
+### 批量查询（`bulk` 与管道）
+
+支持 IP、IP 段、CIDR、文件路径和 stdin 管道；重复 IP 会自动去重：
+
+```bash
+# 并发查询并以 CSV 输出（包含 match 与 diff_fields 列）
+ipinfo bulk -c --concurrency 5 8.8.8.8 1.1.1.1
+
+# 传入 CIDR 并以 pretty 模式逐个展示
+ipinfo bulk -p 8.8.8.0/30
+
+# 从管道输入提取对比与风险字段
+printf "8.8.8.8\n1.1.1.1\n" | ipinfo bulk -f summary.match,summary.diff_fields,iplark_only.geo.city
+
+# 直接通过管道触发默认 bulk 模式（输出 JSON）
+cat ips.txt | ipinfo
+```
+
+### 离线工具示例
+
+```bash
+ipinfo prips 192.0.2.0/30
+ipinfo cidr2range 8.8.8.0/24
+ipinfo grepip access.log
+ipinfo mmdb read GeoLite2-Country.mmdb 8.8.8.8
+```
+
+> 提示：上游 `lib/iputil/utils_input.go` 在非交互且 stdin 为未关闭管道时会等待 EOF；`bulk` 已做修复（未传 `-` 且带参数时不读取 stdin），其余离线命令在普通交互终端下不受影响，在特殊管道脚本中可加 `< /dev/null`。
+
+---
+
+## 命令行选项一览
+
+- **查询**：`--only <compare|iplark|lite>`、`--iplark-token <tok>`、`--ipinfo-token <tok>`、`-t/--token <tok>`、`--concurrency <n>`、`--nocache`、`-h/--help`
+- **显示**：`--layout <auto|side|stack>`、`--lang <both|zh|en>`、`--diff-only`、`-f/--field <fields>`、`--nocolor`
+- **格式**：`-p/--pretty`、`-j/--json`、`-c/--csv`、`-y/--yaml`、`--raw`
+
+---
+
+## 字段说明
+
+### 1. 摘要字段（`summary.*`）
+
+`ip`、`bogon`、`summary.mode`、`summary.matched`、`summary.compared`、`summary.match`、`summary.all_match`、`summary.diff_fields`、`summary.latency_ms.iplark`、`summary.latency_ms.lite`、`summary.errors.iplark`、`summary.errors.lite`
+
+### 2. 重叠对比字段（`shared.*`，共 8 组）
+
+每组均支持 `.iplark`、`.lite`、`.match` 子字段：
+
+| 字段 | `iplark` 来源 | `IPinfo Lite` 来源 | 差异级别 |
+| --- | --- | --- | --- |
+| `shared.ip` | `ip` | `ip` | 硬差异 |
+| `shared.country_code` | `geo.country_code` | `country_code` | 硬差异 |
+| `shared.country` | `geo.country_en` | `country` | 软差异 |
+| `shared.continent_code` | `geo.continent_code` | `continent_code` | 硬差异 |
+| `shared.continent` | `geo.continent_en` | `continent` | 软差异 |
+| `shared.asn` | `geo.asn` | `asn` | 硬差异 |
+| `shared.as_name` | `geo.org_en` | `as_name` | 软差异 |
+| `shared.as_domain` | `geo.domain` | `as_domain` | 软差异 |
+
+### 3. `iplark` 独有字段（`iplark_only.*`，共 24 个）
+
+- **地理位置（`iplark_only.geo.*`）**：`rir`、`continent`、`country`、`region`、`region_en`、`city`、`city_en`、`district`、`district_en`、`latitude`、`longitude`、`timezone`、`is_anycast`
+- **网络信息（`iplark_only.network.*`）**：`isp`、`org`、`carrier`
+- **隐私属性（`iplark_only.privacy.*`）**：`type`、`is_datacenter`、`is_anonymous`、`is_relay`、`is_tor`、`is_known_bot`
+- **威胁情报**：`iplark_only.threat_intelligence.is_threat`
+- **代理情报**：`iplark_only.proxy_intelligence.is_proxy`
+
+---
+
+## 自动补全
+
+支持 `bash`、`zsh`、`fish`：
 
 ```bash
 ipinfo completion install
-```
-
-If you want to customize the installation process (e.g. in case the
-auto-installation doesn't work as expected), you can request the actual
-completion script for each shell:
-
-```bash
-# get bash completion script
+# 或单独导出补全脚本：
 ipinfo completion bash
-
-# get zsh completion script
 ipinfo completion zsh
-
-# get fish completion script
 ipinfo completion fish
 ```
 
-### Shell not listed?
+---
 
-If your shell is not listed here, you can open an issue.
+## 彩色输出
 
-Note that as long as the `COMP_LINE` environment variable is provided to the
-binary itself, it will output completion results. So if your shell provides a
-way to pass `COMP_LINE` on auto-completion attempts to a binary, then have your
-shell do that with the `ipinfo` binary itself (or any of our binaries).
+- 使用 `--nocolor` 参数或环境变量 `NO_COLOR=1` 禁用彩色输出。
+- 在 Windows 命令提示符中如需启用 ANSI 颜色支持，可运行：
+  ```cmd
+  REG ADD HKCU\CONSOLE /f /v VirtualTerminalLevel /t REG_DWORD /d 1
+  ```
+  如需关闭：
+  ```cmd
+  REG DELETE HKCU\CONSOLE /f /v VirtualTerminalLevel
+  ```
 
-## Data
+---
 
-The amount of data you get back per lookup depends upon how much data you have
-enabled on your token via the https://ipinfo.io site.
+## GitHub Actions 编译与发布
 
-If you have an account, see our
-[plans](https://ipinfo.io/account/billing/upgrade) and
-[addons](https://ipinfo.io/account/addons).
+[`.github/workflows/cd_github.yaml`](.github/workflows/cd_github.yaml) 已适配 fork 环境：
 
-All examples in this document use a token with all data enabled.
+- 使用内置 `GITHUB_TOKEN`，无需原仓库的私有 GitHub App 密钥。
+- 支持推送 `ipinfo-*` tag 或通过 `workflow_dispatch` 手动触发（可选填 `cli_name`、`version`、`create_release`）。
+- 兼容带 `-` 的版本号（如 `3.3.4-dual`），发布前会自动执行 `go test -mod=vendor ./ipinfo/... ./lib/...` 并交叉编译全部 23 个平台归档与 4 个 Linux `.deb` 包。
 
-## Color Output
+---
 
-### Disabling Color Output
+## 许可与致谢
 
-All our CLIs respect either the `--nocolor` flag or the
-[`NO_COLOR`](https://no-color.org/) environment variable to disable color
-output.
-
-### Color on Windows
-
-To enable color support for the Windows command prompt, run the following to
-enable [`Console Virtual Terminal Sequences`](https://docs.microsoft.com/en-us/windows/console/console-virtual-terminal-sequences).
-
-```cmd
-REG ADD HKCU\CONSOLE /f /v VirtualTerminalLevel /t REG_DWORD /d 1
-```
-
-You can disable this by running the following:
-
-```cmd
-REG DELETE HKCU\CONSOLE /f /v VirtualTerminalLevel
-```
-
-## Other IPinfo Tools
-
-There are official IPinfo client libraries available for many languages including PHP, Python, Go, Java, Ruby, and many popular frameworks such as Django, Rails and Laravel. There are also many third party libraries and integrations available for our API.
-
-See [https://ipinfo.io/developers/libraries](https://ipinfo.io/developers/libraries) for more details.
-
-## About IPinfo
-
-Founded in 2013, IPinfo prides itself on being the most reliable, accurate, and in-depth source of IP address data available anywhere. We process terabytes of data to produce our custom IP geolocation, company, carrier, VPN detection, hosted domains, and IP type data sets. Our API handles over 40 billion requests a month for 100,000 businesses and developers.
-
-[![image](https://avatars3.githubusercontent.com/u/15721521?s=128&u=7bb7dde5c4991335fb234e68a30971944abc6bf3&v=4)](https://ipinfo.io/)
+本项目基于 [ipinfo/cli](https://github.com/ipinfo/cli)（Apache-2.0 License）修改，保留原仓库许可协议与离线工具实现。
