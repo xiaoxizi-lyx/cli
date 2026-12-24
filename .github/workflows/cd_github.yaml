@@ -4,69 +4,100 @@ name: Release to Github
 on:
   push:
     tags:
-      - '*-*'
+      - 'ipinfo-*'
+  workflow_dispatch:
+    inputs:
+      cli_name:
+        description: 'CLI directory name'
+        required: false
+        default: 'ipinfo'
+        type: string
+      version:
+        description: 'Release version (e.g. 3.3.4-dual)'
+        required: false
+        default: '3.3.4-dual'
+        type: string
+      create_release:
+        description: 'Create/update a GitHub Release'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
   release:
     name: Release to Github
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout
-      uses: actions/checkout@v3
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Setup GO
-      uses: actions/setup-go@v7
-      with:
-        go-version: '1.27.3'
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
 
-    - name: Get Github App Token
-      uses: actions/create-github-app-token@v1
-      id: app-token
-      with:
-        app-id: ${{ vars.G_APP_ID }}
-        private-key: ${{ secrets.G_APP_PRIVATE_KEY }}
-
-    - name: Extract CLI Name and Version
-      run: |
-        # Get the tag name from the event payload
-        TAG_NAME=${{ github.ref_name }}
-
-        # Use a regular expression to extract the CLI name and version
-        if [[ $TAG_NAME =~ ^([^-]+)-([^-]+)$ ]]; then
-          CLI_NAME="${BASH_REMATCH[1]}"
-          CLI_VERSION="${BASH_REMATCH[2]}"
+      - name: Extract CLI Name and Version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            CLI_NAME="${{ inputs.cli_name }}"
+            CLI_VERSION="${{ inputs.version }}"
+            TAG_NAME="${CLI_NAME}-${CLI_VERSION}"
+          else
+            TAG_NAME="${{ github.ref_name }}"
+            if [[ $TAG_NAME =~ ^([^-]+)-(.+)$ ]]; then
+              CLI_NAME="${BASH_REMATCH[1]}"
+              CLI_VERSION="${BASH_REMATCH[2]}"
+            else
+              echo "Invalid tag format: $TAG_NAME"
+              echo "Tag should be of format CLI-VSN. e.g. ipinfo-3.3.4-dual"
+              exit 1
+            fi
+          fi
 
           echo "CLI Name: $CLI_NAME"
           echo "CLI Version: $CLI_VERSION"
+          echo "Tag Name: $TAG_NAME"
 
-          # Add to github env
-          echo "CLI_NAME=$CLI_NAME" >> $GITHUB_ENV
-          echo "CLI_VERSION=$CLI_VERSION" >> $GITHUB_ENV
-        else
-          echo "Invalid tag format: $TAG_NAME"
-          echo "Tag should be of format CLI-VSN. e.g. ipinfo-1.0.0"
-          exit 1
-        fi
+          {
+            echo "CLI_NAME=$CLI_NAME"
+            echo "CLI_VERSION=$CLI_VERSION"
+            echo "TAG_NAME=$TAG_NAME"
+          } >> "$GITHUB_ENV"
 
-    - name: Build
-      run: ./scripts/build-archive-all.sh ${{ env.CLI_NAME }} ${{ env.CLI_VERSION }}
+      - name: Run tests
+        run: go test -mod=vendor ./ipinfo/... ./lib/...
 
-    - name: Generate changelog
-      run: ./scripts/changelog.sh ${{ env.CLI_NAME }} ${{ env.CLI_VERSION }} > changes.md
+      - name: Build
+        run: ./scripts/build-archive-all.sh "${{ env.CLI_NAME }}" "${{ env.CLI_VERSION }}"
 
-    - name: Release
-      uses: softprops/action-gh-release@v1
-      with:
-        token: ${{ steps.app-token.outputs.token }}
-        body_path: changes.md
-        files: |
-          ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.tar.gz
-          ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.zip
-          ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.deb
-          ./${{ env.CLI_NAME }}/macos.sh
-          ./${{ env.CLI_NAME }}/windows.ps1
-          ./${{ env.CLI_NAME }}/deb.sh
+      - name: Generate changelog
+        run: ./scripts/changelog.sh "${{ env.CLI_NAME }}" "${{ env.CLI_VERSION }}" > changes.md || true
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.CLI_NAME }}-${{ env.CLI_VERSION }}
+          path: |
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.tar.gz
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.zip
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.deb
+
+      - name: Release
+        if: github.event_name != 'workflow_dispatch' || inputs.create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ env.TAG_NAME }}
+          name: ${{ env.TAG_NAME }}
+          generate_release_notes: true
+          body_path: changes.md
+          files: |
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.tar.gz
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.zip
+            ./build/${{ env.CLI_NAME }}_${{ env.CLI_VERSION }}*.deb
+            ./${{ env.CLI_NAME }}/macos.sh
+            ./${{ env.CLI_NAME }}/windows.ps1
+            ./${{ env.CLI_NAME }}/deb.sh
