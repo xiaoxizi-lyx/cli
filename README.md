@@ -26,7 +26,22 @@
 
 ## 安装
 
-### 方式一：下载预编译二进制（推荐）
+### 方式一：Homebrew（推荐，macOS / Linux）
+
+```bash
+brew install xiaoxizi-lyx/tap/ipinfo-dual
+```
+
+或者先添加 Tap 再安装：
+
+```bash
+brew tap xiaoxizi-lyx/tap
+brew install ipinfo-dual
+```
+
+> 通过 Homebrew 安装的命令名为 `ipinfo-dual`（避免与官方 `ipinfo-cli` 的 `ipinfo` 冲突）。
+
+### 方式二：下载预编译二进制
 
 前往 [Releases](https://github.com/xiaoxizi-lyx/cli/releases/tag/ipinfo-3.3.4-dual) 下载对应平台的归档文件或 `.deb` 包：
 
@@ -56,7 +71,7 @@ solaris_amd64
 windows_386      windows_amd64    windows_arm64
 ```
 
-### 方式二：从源码编译
+### 方式三：从源码编译
 
 需要 Go 1.20 及以上版本（仓库自带 `vendor/`，支持离线编译）：
 

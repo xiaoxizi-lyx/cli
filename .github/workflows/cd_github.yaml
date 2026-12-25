@@ -101,3 +101,92 @@ jobs:
             ./${{ env.CLI_NAME }}/macos.sh
             ./${{ env.CLI_NAME }}/windows.ps1
             ./${{ env.CLI_NAME }}/deb.sh
+
+      - name: Update Homebrew Tap
+        if: (github.event_name != 'workflow_dispatch' || inputs.create_release) && env.CLI_NAME == 'ipinfo'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping Homebrew Tap update."
+            exit 0
+          fi
+
+          DARWIN_ARM64_SHA=$(sha256sum "./build/${CLI_NAME}_${CLI_VERSION}_darwin_arm64.tar.gz" | awk '{print $1}')
+          DARWIN_AMD64_SHA=$(sha256sum "./build/${CLI_NAME}_${CLI_VERSION}_darwin_amd64.tar.gz" | awk '{print $1}')
+          LINUX_ARM64_SHA=$(sha256sum "./build/${CLI_NAME}_${CLI_VERSION}_linux_arm64.tar.gz" | awk '{print $1}')
+          LINUX_AMD64_SHA=$(sha256sum "./build/${CLI_NAME}_${CLI_VERSION}_linux_amd64.tar.gz" | awk '{print $1}')
+
+          TAP_DIR=$(mktemp -d)
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/xiaoxizi-lyx/homebrew-tap.git" "$TAP_DIR"
+          mkdir -p "$TAP_DIR/Formula"
+
+          cat <<'EOF' > "$TAP_DIR/Formula/ipinfo-dual.rb"
+          class IpinfoDual < Formula
+            desc "Dual-source IP lookup CLI comparing iplark and IPinfo Lite (based on ipinfo/cli)"
+            homepage "https://github.com/xiaoxizi-lyx/cli"
+            version "__VERSION__"
+            license "Apache-2.0"
+
+            on_macos do
+              on_arm do
+                url "https://github.com/xiaoxizi-lyx/cli/releases/download/__TAG__/ipinfo___VERSION___darwin_arm64.tar.gz"
+                sha256 "__DARWIN_ARM64_SHA__"
+              end
+              on_intel do
+                url "https://github.com/xiaoxizi-lyx/cli/releases/download/__TAG__/ipinfo___VERSION___darwin_amd64.tar.gz"
+                sha256 "__DARWIN_AMD64_SHA__"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "https://github.com/xiaoxizi-lyx/cli/releases/download/__TAG__/ipinfo___VERSION___linux_arm64.tar.gz"
+                sha256 "__LINUX_ARM64_SHA__"
+              end
+              on_intel do
+                url "https://github.com/xiaoxizi-lyx/cli/releases/download/__TAG__/ipinfo___VERSION___linux_amd64.tar.gz"
+                sha256 "__LINUX_AMD64_SHA__"
+              end
+            end
+
+            def install
+              os = OS.mac? ? "darwin" : "linux"
+              arch = Hardware::CPU.arm? ? "arm64" : "amd64"
+              bin.install "ipinfo_#{version}_#{os}_#{arch}" => "ipinfo-dual"
+            end
+
+            def caveats
+              <<~EOS
+                Set these environment variables (or run `ipinfo-dual config ...`) before querying iplark:
+                  export IPLARK_API_URL="https://your-iplark-endpoint.example.com"
+                  export IPLARK_KEY="your_iplark_token"
+                  export IPINFO_KEY="your_ipinfo_lite_token"
+              EOS
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/ipinfo-dual version")
+            end
+          end
+          EOF
+
+          sed -i \
+            -e "s|__VERSION__|${CLI_VERSION}|g" \
+            -e "s|__TAG__|${TAG_NAME}|g" \
+            -e "s|__DARWIN_ARM64_SHA__|${DARWIN_ARM64_SHA}|g" \
+            -e "s|__DARWIN_AMD64_SHA__|${DARWIN_AMD64_SHA}|g" \
+            -e "s|__LINUX_ARM64_SHA__|${LINUX_ARM64_SHA}|g" \
+            -e "s|__LINUX_AMD64_SHA__|${LINUX_AMD64_SHA}|g" \
+            "$TAP_DIR/Formula/ipinfo-dual.rb"
+
+          git -C "$TAP_DIR" config user.name "github-actions[bot]"
+          git -C "$TAP_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$TAP_DIR" add Formula/ipinfo-dual.rb
+          if git -C "$TAP_DIR" diff --cached --quiet; then
+            echo "Formula is already up to date."
+            exit 0
+          fi
+          git -C "$TAP_DIR" commit -m "chore: bump ipinfo-dual to ${CLI_VERSION}"
+          git -C "$TAP_DIR" push origin HEAD:main
+
